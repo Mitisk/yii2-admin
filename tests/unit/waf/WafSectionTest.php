@@ -147,6 +147,30 @@ final class WafSectionTest extends TestCase
         self::assertNotEmpty(Yii::$app->session->getFlash('success'));
     }
 
+    public function testNotFoundRuleCanBeSavedAndAppearsInTheBlocklist(): void
+    {
+        if (!isset(\Mitisk\Waf\Config::fromArray([])->notFoundThreshold)) {
+            self::markTestSkipped('В установленном WAF нет настройки блокировки по 404.');
+        }
+        $this->loginAs(self::ADMIN_ID);
+
+        $this->runAction('admin/waf/save', [], ['Waf' => ['notFoundThreshold' => '3', 'notFoundWindow' => '90']]);
+        $saved = $this->control()->settings();
+        self::assertSame(3, $saved['notFoundThreshold']);
+        self::assertSame(90, $saved['notFoundWindow']);
+        self::assertSame($saved, WafBridge::storedSettings());
+
+        $firewall = new \Mitisk\Waf\Firewall(WafBridge::config());
+        foreach (['/missing-1', '/missing-2', '/missing-3'] as $path) {
+            $firewall->recordNotFound(['REMOTE_ADDR' => '203.0.113.9', 'REQUEST_URI' => $path]);
+        }
+
+        $html = (string) $this->runAction('admin/waf/index');
+        self::assertStringContainsString('Waf[notFoundThreshold]', $html);
+        self::assertStringContainsString('Waf[notFoundWindow]', $html);
+        self::assertStringContainsString('Повторные 404', $html);
+    }
+
     public function testInvalidSettingsAreNotSaved(): void
     {
         $this->loginAs(self::ADMIN_ID);

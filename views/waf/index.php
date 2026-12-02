@@ -127,7 +127,7 @@ $this->params['recordCount'] = $blocksTotal;
         <div class="wg-box waf-box mb-20">
             <div class="left">
                 <h5 class="mb-4">Режим</h5>
-                <div class="body-text">Что делать с адресом, который запросил путь из списка шаблонов.</div>
+                <div class="body-text">Как защита реагирует на запросы.</div>
             </div>
             <div class="right flex-grow">
                 <?php foreach ([
@@ -153,6 +153,17 @@ $this->params['recordCount'] = $blocksTotal;
                         <div class="body-title mb-10">Потолок числа блокировок</div>
                         <input type="number" class="form-control" name="Waf[maxBlocks]" min="0" max="100000" step="1" value="<?= (int)$config->maxBlocks ?>" style="max-width:200px;">
                         <div class="body-text">Когда блокировок больше, самые старые автоматические удаляются; поставленные вручную остаются. 0 — без потолка.</div>
+                    </fieldset>
+                <?php endif; ?>
+                <?php if (isset($config->notFoundThreshold)) : ?>
+                    <fieldset class="mb-10">
+                        <label class="body-title mb-10" for="waf-not-found-threshold">Порог блокировки по ответам 404</label>
+                        <input type="number" class="form-control" id="waf-not-found-threshold" name="Waf[notFoundThreshold]" min="0" max="<?= $config::MAX_NOT_FOUND_THRESHOLD ?>" step="1" value="<?= $config->notFoundThreshold ?>" style="max-width:200px;">
+                        <div class="body-text">Число разных путей с ответом 404 за заданное время для одного адреса. 0 — выключено.</div>
+                    </fieldset>
+                    <fieldset class="mb-10">
+                        <label class="body-title mb-10" for="waf-not-found-window">Окно учёта 404, секунд</label>
+                        <input type="number" class="form-control" id="waf-not-found-window" name="Waf[notFoundWindow]" min="1" max="<?= $config::MAX_NOT_FOUND_WINDOW ?>" step="1" value="<?= $config->notFoundWindow ?>" style="max-width:200px;">
                     </fieldset>
                 <?php endif; ?>
             </div>
@@ -356,6 +367,9 @@ $this->params['recordCount'] = $blocksTotal;
                             <?php elseif (($block['reason'] ?? '') === 'legacy') : ?>
                                 перенесён из прежнего списка
                             <?php else : ?>
+                                <?php if (($block['reason'] ?? '') === 'not_found') : ?>
+                                    <span>Повторные 404</span><br>
+                                <?php endif; ?>
                                 <code><?= Html::encode((string)($block['uri'] ?? '')) ?></code>
                                 <br><span style="font-size:11px;"><?= Html::encode((string)($block['ua'] ?? '')) ?></span>
                             <?php endif; ?>
@@ -424,7 +438,11 @@ $this->params['recordCount'] = $blocksTotal;
                         <td>
                             <?php if (!empty($event['uri'])) : ?>
                                 <code><?= Html::encode((string)$event['uri']) ?></code>
-                                <?php if (!empty($event['pattern'])) : ?> <span style="font-size:11px;">шаблон «<?= Html::encode((string)$event['pattern']) ?>»</span><?php endif; ?>
+                                <?php if (!empty($event['pattern'])) : ?>
+                                    <span style="font-size:11px;">шаблон «<?= Html::encode((string)$event['pattern']) ?>»</span>
+                                <?php elseif (($event['reason'] ?? '') === 'not_found') : ?>
+                                    <span style="font-size:11px;">повторные 404</span>
+                                <?php endif; ?>
                                 <br><span style="font-size:11px;"><?= Html::encode((string)($event['ua'] ?? '')) ?></span>
                             <?php endif; ?>
                         </td>

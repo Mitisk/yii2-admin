@@ -249,8 +249,10 @@ class WafController extends BaseController
                 $settings[$key] = is_string($form[$key]) ? $form[$key] : '';
             }
         }
-        if (array_key_exists('maxBlocks', $form)) {
-            $settings['maxBlocks'] = is_scalar($form['maxBlocks']) ? trim((string)$form['maxBlocks']) : '';
+        foreach (['maxBlocks', 'notFoundThreshold', 'notFoundWindow'] as $key) {
+            if (array_key_exists($key, $form)) {
+                $settings[$key] = is_scalar($form[$key]) ? trim((string)$form[$key]) : '';
+            }
         }
         if (array_key_exists('blockHours', $form)) {
             $settings['blockDuration'] = (int)round((float)str_replace(',', '.', (string)$form['blockHours']) * 3600);
