@@ -30,6 +30,14 @@ final class SelfUpdatePackagesTest extends TestCase
                 ['mitisk/yii2-lightweight-waf'],
                 false,
             ],
+            'установлены WAF и контент' => [
+                ['packages' => [
+                    ['name' => 'mitisk/yii2-lightweight-waf'],
+                    ['name' => 'mitisk/yii2-admin-content'],
+                ], 'dev' => true],
+                ['mitisk/yii2-lightweight-waf', 'mitisk/yii2-admin-content'],
+                false,
+            ],
             'предпросмотр с WAF' => [
                 ['packages' => [
                     ['name' => 'mitisk/yii2-admin', 'version' => '1.8.8'],

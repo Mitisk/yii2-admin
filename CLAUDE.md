@@ -70,7 +70,6 @@
 ```bash
 composer require mitisk/yii2-admin
 composer require aws/aws-sdk-php      # только если нужен S3
-php yii migrate --migrationPath=@vendor/mitisk/yii2-admin/migrations --interactive=0
 ```
 
 ### 2.1 Web-конфиг (`config/web.php`)
@@ -128,10 +127,12 @@ php yii migrate --migrationPath=@vendor/mitisk/yii2-admin/migrations --interacti
 Поэтому в консольном конфиге должны быть **те же** `settings`, `cache`, `authManager`
 (вынесите их в общий файл и подключайте в оба конфига). Если `authManager` в консоли
 отсутствует, разрешения для сущности **молча не создадутся** и пункт меню будет
-скрыт для всех ролей, кроме супер-админа. Модуль в консоли нужен для команды
-обновления (§2.4); в консольном режиме он регистрирует только свои команды.
+скрыт для всех ролей, кроме супер-админа. Модуль в консоли регистрирует команды обновления
+и добавляет путь миграций подключённого контента к обычной команде `migrate`.
 
 ### 2.3 Проверка
+
+После настройки веб- и консольного приложения выполните `php yii admin/update/finish`.
 
 1. `/admin/login` → `admin` / `123456`.
 2. При смене версии пакета админка сама редиректит на `/admin/default/upgrade`,
@@ -1301,12 +1302,23 @@ star, folder, calendar, link, download, upload, info, clock, shield, tool, keybo
 
 ## 9b. Контент: текстовые блоки
 
+С версии 1.9 контент расположен в `modules/content` и подключается как подмодуль `admin/content`.
+Классы с прежним пространством имён `Mitisk\\Yii2Admin` находятся в `modules/content/legacy`. Модуль
+собирается в отдельный Composer-пакет `mitisk/yii2-admin-content`. Если пакет установлен, админка
+использует его копию. Действующие проекты на 1.9 также могут использовать встроенную копию.
+[Настройка и миграции](modules/content/README.md).
+
+На проектах без раздела «Контент» задайте `enableContent => false` в конфигурации модуля `admin`.
+Редакторы и сервисы контента из админки не подключаются. Виджет `ContentBlock` выводит `default`,
+если сервис `blocks` не задан приложением. Настройку можно задать одинаково в веб- и консольном конфиге.
+
 Встроенный раздел админки «Контент» → «Текстовые блоки» (`/admin/content-block/`), секция сайдбара
 видна при праве `viewContent`. Код: `enums/BlockType.php`, `dto/{LinkValue,ImageValue}.php`,
 `components/content/{BlockValueCodec,BlockRenderer,BlockImageStorage}.php`, `components/ContentBlockService.php`
 (`Yii::$app->blocks`), `models/{ContentBlock,ContentBlockSearch}.php`, `models/query/ContentBlockQuery.php`,
 `models/forms/ContentBlockForm.php`, `controllers/ContentBlockController.php`, `widgets/ContentBlock.php`,
-`views/content-block/*`, `assets/ContentBlockAsset.php`. Миграции: `m261010_120000_create_content_block_table`,
+`modules/content/views/content-block/*`, `assets/ContentBlockAsset.php`. Миграции в `modules/content/migrations`:
+`m261010_120000_create_content_block_table`,
 `m261010_120100_add_content_rbac`, `m261011_120000_remove_content_block_lists`.
 
 **Вывод на сайте** (тип — `BlockType::Text|Html|Image|Link`):
@@ -1465,8 +1477,11 @@ vkvideo.ru, rutube.ru, yandex.ru, google.com`, поддомены тоже); о�
 адресу. Клик по бейджу статуса публикует или снимает с публикации (`editContent`), как тумблеры в других списках.
 Кнопки: открыть на сайте, редактировать, дублировать, создать вложенную, удалить (с подтверждением; удаляет ветку).
 
-**Настройки** (раздел `ADMIN`): `pages_enabled` — выключает правило страниц, `sitemap.xml` (404) и раздел в баре,
-данные остаются; `pages_iframe_hosts` — хосты для `iframe` через запятую.
+**Настройки.** Для проектов, где страницы редактируются в админке и используются через API, задайте
+`enablePublicPages => false` в конфигурации модуля `admin`. Сервисы и редакторы контента остаются доступны.
+Публичный контроллер, правило страниц и встроенный `sitemap.xml` не регистрируются.
+В остальных проектах настройка `ADMIN.pages_enabled` управляет публичными страницами и предпросмотром.
+`ADMIN.pages_iframe_hosts` задаёт разрешённые хосты для `iframe` через запятую.
 
 **Admin Bar.** `Page` зарегистрирована в `AdminBarComponent::$models` (§9a), поэтому на странице бар
 показывает чип со статусом, кнопки «Опубликовать» / «Снять с публикации» и «Редактировать». Заголовок

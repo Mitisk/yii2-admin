@@ -14,6 +14,7 @@ use Mitisk\Yii2Admin\components\pages\TemplateFinder;
 use Mitisk\Yii2Admin\enums\PageStatus;
 use Mitisk\Yii2Admin\models\Page;
 use Mitisk\Yii2Admin\models\PageRedirect;
+use Mitisk\Yii2Admin\Module;
 use Yii;
 use yii\base\Component;
 use yii\caching\TagDependency;
@@ -68,6 +69,11 @@ class PageService extends Component
 
     public function getEnabled(): bool
     {
+        $admin = Module::getInstance();
+        if ($admin !== null && (!$admin->enableContent || !$admin->enablePublicPages)) {
+            return false;
+        }
+
         return (bool)Yii::$app->settings->get('ADMIN', 'pages_enabled', true);
     }
 

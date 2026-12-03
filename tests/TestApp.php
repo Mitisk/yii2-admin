@@ -61,7 +61,7 @@ final class TestApp
         Yii::$app->errorHandler->unregister();
     }
 
-    public static function web(): void
+    public static function web(array $adminConfig = []): void
     {
         $_SERVER['SCRIPT_FILENAME'] = __DIR__ . '/_app/index.php';
         $_SERVER['SCRIPT_NAME'] = '/index.php';
@@ -80,7 +80,7 @@ final class TestApp
             ],
             'bootstrap' => ['admin'],
             'modules' => [
-                'admin' => ['class' => Module::class],
+                'admin' => ['class' => Module::class] + $adminConfig,
             ],
             'components' => self::components() + [
                 'request' => [

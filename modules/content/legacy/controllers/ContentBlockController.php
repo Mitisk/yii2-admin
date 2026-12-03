@@ -21,6 +21,11 @@ use yii\web\Response;
  */
 class ContentBlockController extends BaseController
 {
+    public function getViewPath(): string
+    {
+        return dirname(__DIR__, 2) . '/views/content-block';
+    }
+
     public function behaviors(): array
     {
         return [

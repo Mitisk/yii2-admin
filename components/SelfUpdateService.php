@@ -32,6 +32,7 @@ class SelfUpdateService extends Component
 {
     public const PACKAGE = 'mitisk/yii2-admin';
     private const WAF_PACKAGE = 'mitisk/yii2-lightweight-waf';
+    private const CONTENT_PACKAGE = 'mitisk/yii2-admin-content';
 
     public const PATH_SETTINGS = ['php_path', 'composer_path'];
 
@@ -236,9 +237,14 @@ class SelfUpdateService extends Component
     /** @return string[] Пакеты, которые Composer обновляет вместе с админкой. */
     public function getUpdatePackages(): array
     {
-        return array_key_exists(self::WAF_PACKAGE, $this->getInstalledVersions())
-            ? [self::PACKAGE, self::WAF_PACKAGE]
-            : [self::PACKAGE];
+        $installed = $this->getInstalledVersions();
+        $packages = [self::PACKAGE];
+        foreach ([self::WAF_PACKAGE, self::CONTENT_PACKAGE] as $package) {
+            if (array_key_exists($package, $installed)) {
+                $packages[] = $package;
+            }
+        }
+        return $packages;
     }
 
     /** @return array<string, string|null> Версии установленных пакетов из метаданных Composer. */
@@ -785,9 +791,8 @@ class SelfUpdateService extends Component
         $out('Установленная версия модуля: ' . Module::VERSION);
 
         $out('Применяю миграции модуля...');
-        $migrationPath = Yii::getAlias('@vendor/mitisk/yii2-admin/migrations');
         $result = Yii::$app->runAction('migrate/up', [
-            'migrationPath' => $migrationPath,
+            'migrationPath' => Module::getInstance()->getMigrationPaths(),
             'migrationNamespaces' => [],
             'interactive' => false,
         ]);

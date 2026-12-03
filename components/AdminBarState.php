@@ -7,7 +7,6 @@ namespace Mitisk\Yii2Admin\components;
 use Mitisk\Yii2Admin\models\AdminModel;
 use Mitisk\Yii2Admin\models\AdminUser;
 use Mitisk\Yii2Admin\models\Menu;
-use Mitisk\Yii2Admin\models\Page;
 use Mitisk\Yii2Admin\Module;
 use Yii;
 use yii\base\Component;
@@ -130,9 +129,6 @@ class AdminBarState extends Component
             'components' => Url::to(['/admin/components/index']),
             'update' => Url::to(['/admin/default/update']),
             'logout' => Url::to(['/admin/default/logout']),
-            'blocks' => Url::to(['/admin/content-block/index']),
-            // key дописывает JS — параметр должен идти последним
-            'blockEdit' => Url::to(['/admin/content-block/update', 'modal' => 1]) . '&key=',
         ];
 
         $state->csrf = [
@@ -144,8 +140,9 @@ class AdminBarState extends Component
             'state' => Url::to(['/admin/bar/state']),
             'action' => Url::to(['/admin/bar/action']),
             'attribute' => Url::to(['/admin/bar/attribute']),
-            'block' => Url::to(['/admin/bar/block']),
         ];
+        $content = Module::getInstance()?->getContentModule();
+        $content?->registerBarLinks($state);
 
         $state->prefs = [
             'position' => (string)Yii::$app->settings->get('ADMIN', 'bar_position', 'bottom') ?: 'bottom',
@@ -222,29 +219,13 @@ class AdminBarState extends Component
             ];
         }
 
-        $pagesOn = Yii::$app->has('pages') && Yii::$app->get('pages')->getEnabled() && $bar->can('viewContent');
         $state->features = [
             'inlineEdit' => true,
             'drafts' => $bar->isDraftsToggleAvailable(),
-            'blocks' => $bar->can('editContent'),
-            'pages' => $pagesOn,
+            'blocks' => false,
+            'pages' => false,
         ];
-
-        if ($pagesOn) {
-            // Страницы для палитры Ctrl+K
-            $state->pages = self::pagesForPalette();
-            // 404: предложить создать страницу по этому адресу
-            $exception = Yii::$app->errorHandler->exception ?? null;
-            if ($exception instanceof \yii\web\NotFoundHttpException && $bar->can('manageContent')) {
-                $path = trim((string)$request->getPathInfo(), '/');
-                if ($path !== '' && preg_match('~^[a-z0-9][a-z0-9/\-]*$~i', $path)) {
-                    $state->actions[] = [
-                        'id' => 'create-page', 'label' => 'Создать страницу /' . $path, 'icon' => 'plus',
-                        'url' => Url::to(['/admin/page/create', 'path' => $path]),
-                    ];
-                }
-            }
-        }
+        $content?->buildBarState($bar, $state);
 
         // Точка расширения
         $state->trigger(self::EVENT_BUILD, new AdminBarBuildEvent(['state' => $state]));
@@ -381,29 +362,6 @@ class AdminBarState extends Component
     }
 
     // ------------------------------------------------------------------
-
-    /**
-     * Все страницы раздела «Контент» для палитры: заголовок, адрес, статус.
-     *
-     * @return list<array{title: string, path: string, status: string, url: string}>
-     */
-    private static function pagesForPalette(): array
-    {
-        $out = [];
-        try {
-            foreach (Page::find()->light()->ordered()->all() as $page) {
-                $out[] = [
-                    'title' => (string)$page->title,
-                    'path' => '/' . $page->path,
-                    'status' => $page->getStatus()->label(),
-                    'url' => Yii::$app->pages->url($page),
-                ];
-            }
-        } catch (\Throwable $e) {
-            Yii::warning('AdminBar pages: ' . $e->getMessage(), __METHOD__);
-        }
-        return $out;
-    }
 
     /**
      * Описание контекстной модели для панели.

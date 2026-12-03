@@ -7,10 +7,12 @@ use Yii;
 use yii\base\BootstrapInterface;
 use Mitisk\Yii2Admin\models\AdminControllerMap;
 use Mitisk\Yii2Admin\components\ExtAdminController;
+use Mitisk\Yii2AdminContent\Module as ContentModule;
+use yii\console\controllers\MigrateController;
 
 final class Module extends \yii\base\Module implements BootstrapInterface
 {
-    public const VERSION = '1.8.10';
+    public const VERSION = '1.9.0';
 
     /**
      * Карта «неймспейс => путь/алиас» директорий с моделями приложения.
@@ -39,6 +41,12 @@ final class Module extends \yii\base\Module implements BootstrapInterface
      * @var array<string, string|array<string, string>>
      */
     public array $auditActions = [];
+
+    /** Встроенные редакторы страниц и текстовых блоков. */
+    public bool $enableContent = true;
+
+    /** Подключать публичный контроллер страниц и правила сайта. */
+    public bool $enablePublicPages = true;
 
     /**
      * Письма-события проекта для раздела «Шаблоны писем» (§6 инструкции): классы enum с MailEventInterface,
@@ -84,16 +92,6 @@ final class Module extends \yii\base\Module implements BootstrapInterface
             \Yii::$app->set('adminBar', ['class' => 'Mitisk\\Yii2Admin\\components\\AdminBarComponent']);
         }
 
-        // Текстовые блоки раздела «Контент»
-        if (!\Yii::$app->has('blocks')) {
-            \Yii::$app->set('blocks', ['class' => 'Mitisk\\Yii2Admin\\components\\ContentBlockService']);
-        }
-
-        // Страницы раздела «Контент»
-        if (!\Yii::$app->has('pages')) {
-            \Yii::$app->set('pages', ['class' => 'Mitisk\\Yii2Admin\\components\\PageService']);
-        }
-
         // Настройка authManager (RBAC)
         if (!\Yii::$app->has('authManager')) {
             \Yii::$app->set('authManager', [
@@ -115,6 +113,32 @@ final class Module extends \yii\base\Module implements BootstrapInterface
         }
 
         \Yii::setAlias('@Mitisk/Yii2Admin', __DIR__);
+
+        if ($this->enableContent && !$this->hasModule('content') && class_exists(ContentModule::class)) {
+            $this->setModule('content', ['class' => ContentModule::class]);
+        }
+        $content = $this->getContentModule();
+        $content?->registerComponents(Yii::$app);
+        if ($request instanceof \yii\web\Request) {
+            $content?->registerAdminControllers($this);
+        }
+    }
+
+    public function getContentModule(): ?ContentModule
+    {
+        $module = $this->enableContent ? $this->getModule('content') : null;
+        return $module instanceof ContentModule ? $module : null;
+    }
+
+    /** @return list<string> Директории миграций админки и подключённого контента. */
+    public function getMigrationPaths(): array
+    {
+        $paths = [__DIR__ . '/migrations'];
+        $content = $this->getContentModule();
+        if ($content !== null) {
+            $paths[] = $content->getMigrationPath();
+        }
+        return $paths;
     }
 
     // Все динамические вещи и правила — здесь
@@ -123,6 +147,10 @@ final class Module extends \yii\base\Module implements BootstrapInterface
         // Консольное приложение: только команды модуля (php yii admin/update)
         if ($app instanceof \yii\console\Application) {
             $this->controllerNamespace = 'Mitisk\\Yii2Admin\\commands';
+            $content = $this->getContentModule();
+            if ($content !== null) {
+                $this->registerContentMigrations($app, $content);
+            }
             return;
         }
 
@@ -144,9 +172,9 @@ final class Module extends \yii\base\Module implements BootstrapInterface
             'admin/<controller:\w+>/<action:\w+>' => 'admin/<controller>/<action>',
         ], false);
 
-        // 1a) Страницы раздела «Контент»: фронтовый контроллер, правило первым (совпадает только
-        // с известными адресами) и sitemap.xml, если у сайта нет своих
-        $this->bootstrapPages($app);
+        if ($this->enablePublicPages) {
+            $this->getContentModule()?->registerPublicRoutes($app);
+        }
 
         // 2) Динамическая карта контроллеров из БД
         try {
@@ -156,6 +184,17 @@ final class Module extends \yii\base\Module implements BootstrapInterface
         } catch (\Throwable $e) {
             Yii::warning('admin controllerMap load failed: ' . $e->getMessage(), __METHOD__);
         }
+    }
+
+    public function createControllerByID($id)
+    {
+        // Совместимые имена классов также находятся по соглашению Yii;
+        // встроенные контроллеры доступны только после явной регистрации.
+        if (in_array($id, ['page', 'content-block', 'front/page'], true)) {
+            return null;
+        }
+
+        return parent::createControllerByID($id);
     }
 
     public function beforeAction($action)
@@ -290,40 +329,32 @@ final class Module extends \yii\base\Module implements BootstrapInterface
         return $version ?: null;
     }
 
-    /**
-     * Страницы на сайте: контроллер, правило URL и sitemap.xml.
-     *
-     * Свой `controllerMap['page']` сайта модуль не трогает (так подменяют контроллер страниц).
-     * Если у сайта есть обычный `app\controllers\PageController`, страницы живут под id
-     * `content-page`: в адресах он не виден, а маршруты сайта `page/*` остаются его.
-     * `sitemap.xml` модуль отдаёт, только если у сайта нет своего правила для этого адреса.
-     *
-     * @param \yii\web\Application $app
-     */
-    private function bootstrapPages($app): void
+    private function registerContentMigrations(\yii\console\Application $app, ContentModule $content): void
     {
-        $pages = $app->get('pages');
-        $controllerId = $pages instanceof \Mitisk\Yii2Admin\components\PageService ? $pages->controllerId : 'page';
-        if (!isset($app->controllerMap[$controllerId])) {
-            $siteController = rtrim($app->controllerNamespace, '\\') . '\\' . \yii\helpers\Inflector::id2camel($controllerId) . 'Controller';
-            if ($pages instanceof \Mitisk\Yii2Admin\components\PageService && class_exists($siteController)) {
-                $controllerId = $pages->controllerId = 'content-page';
-            }
-            $app->controllerMap[$controllerId] = \Mitisk\Yii2Admin\controllers\front\PageController::class;
+        $config = $app->controllerMap['migrate'] ?? MigrateController::class;
+        if (is_string($config)) {
+            $config = ['class' => $config];
+        }
+        if (!is_a($config['class'] ?? '', MigrateController::class, true)) {
+            return;
         }
 
-        $rules = [['class' => \Mitisk\Yii2Admin\components\PageUrlRule::class]];
-        $hasSitemap = false;
-        foreach ($app->getUrlManager()->rules as $rule) {
-            if ($rule instanceof \yii\web\UrlRule && trim((string)$rule->name, '/') === 'sitemap.xml') {
-                $hasSitemap = true;
-                break;
-            }
+        // При явном списке путей сохраняем порядок и миграции приложения.
+        $defaultPaths = [__DIR__ . '/migrations'];
+        if (is_dir(Yii::getAlias('@app/migrations'))) {
+            $defaultPaths[] = '@app/migrations';
         }
-        if (!$hasSitemap) {
-            $rules['sitemap.xml'] = $controllerId . '/sitemap';
+        $paths = array_key_exists('migrationPath', $config) ? (array)$config['migrationPath'] : $defaultPaths;
+        $path = $content->getMigrationPath();
+        $canonical = static function (string $dir): string {
+            $resolved = Yii::getAlias($dir, false) ?: $dir;
+            return realpath($resolved) ?: $resolved;
+        };
+        if (!in_array($canonical($path), array_map($canonical, $paths), true)) {
+            $paths[] = $path;
         }
-        $app->getUrlManager()->addRules($rules, false);
+        $config['migrationPath'] = $paths;
+        $app->controllerMap['migrate'] = $config;
     }
 
     private function buildControllerMapFromDb(): array

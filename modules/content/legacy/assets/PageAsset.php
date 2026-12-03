@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Mitisk\Yii2Admin\assets;
 
+use yii\web\AssetBundle;
 
 /**
  * Страницы раздела «Контент» → «Страницы»: редактор (Trumbowyg + Ace для вкладки HTML).
  */
-class PageAsset extends PackageAsset
+class PageAsset extends AssetBundle
 {
+    public $sourcePath = __DIR__ . '/../../assets';
+
     public $js = [
         'js/page/page.min.js',
     ];

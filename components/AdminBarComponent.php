@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Mitisk\Yii2Admin\components;
 
-use Mitisk\Yii2Admin\enums\PageStatus;
 use Mitisk\Yii2Admin\models\AdminModel;
-use Mitisk\Yii2Admin\models\Page;
+use Mitisk\Yii2Admin\Module;
 use Yii;
 use yii\base\Component;
 use yii\db\ActiveRecord;
@@ -98,17 +97,7 @@ class AdminBarComponent extends Component
     {
         parent::init();
 
-        $this->models += [
-            Page::class => [
-                'alias' => 'page',
-                'name' => 'Страницы',
-                'label' => 'title',
-                // Слаг и родитель меняют адреса всей ветки — только через форму
-                'attributes' => ['title'],
-                'permissions' => ['view' => 'viewContent', 'update' => 'editContent', 'create' => 'manageContent'],
-                'routes' => ['index' => '/admin/page/index', 'update' => '/admin/page/update', 'create' => '/admin/page/create'],
-            ],
-        ];
+        Module::getInstance()?->getContentModule()?->registerBarModels($this);
 
         if (!isset($this->serverActions['clear-cache'])) {
             $this->serverActions = ['clear-cache' => [
@@ -240,38 +229,7 @@ class AdminBarComponent extends Component
             'editUrl' => $canUpdate ? Url::to([$cfg['routes']['update'], 'id' => $id, 'modal' => 1]) : null,
             'key' => $cfg['alias'] . ':' . $id,
         ];
-        return $model instanceof Page ? $this->describePage($model, $out) : $out;
-    }
-
-    /**
-     * Статус и действия публикации для страницы.
-     *
-     * @param array<string, mixed> $out
-     * @return array<string, mixed>
-     */
-    private function describePage(Page $page, array $out): array
-    {
-        $status = $page->getStatus();
-        $live = $page->isLive();
-        $out['status'] = [
-            'label' => $status === PageStatus::Published && !$live
-                ? 'Публикация ' . date('d.m H:i', (int)$page->published_at)
-                : $status->label(),
-            'kind' => $live ? 'live' : $status->value,
-        ];
-        if ($out['canUpdate']) {
-            $out['actions'] = $status === PageStatus::Published
-                ? [[
-                    'id' => 'page-unpublish', 'label' => 'Снять с публикации', 'icon' => 'eye',
-                    'url' => Url::to(['/admin/page/unpublish', 'id' => $page->id]), 'post' => true, 'reload' => true,
-                    'confirm' => 'Снять страницу с публикации?',
-                ]]
-                : [[
-                    'id' => 'page-publish', 'label' => 'Опубликовать', 'icon' => 'check',
-                    'url' => Url::to(['/admin/page/publish', 'id' => $page->id]), 'post' => true, 'reload' => true,
-                ]];
-        }
-        return $out;
+        return Module::getInstance()?->getContentModule()?->describeBarModel($model, $out) ?? $out;
     }
 
     // ------------------------------------------------------------------

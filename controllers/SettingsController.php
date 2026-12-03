@@ -21,6 +21,7 @@ use Mitisk\Yii2Admin\components\SelfUpdateService;
 use Mitisk\Yii2Admin\models\AdminModel;
 use Mitisk\Yii2Admin\models\EmailTemplate;
 use Mitisk\Yii2Admin\models\SettingsBlock;
+use Mitisk\Yii2Admin\Module;
 use yii\filters\AccessControl;
 use yii\helpers\ArrayHelper;
 use Yii;
@@ -121,6 +122,13 @@ class SettingsController extends BaseController
         $query = Settings::find()->orderBy(['model_name' => SORT_ASC, 'id' => SORT_ASC]);
         if (!Yii::$app->user->can('superAdminRole')) {
             $query->andWhere(['not', ['model_name' => 'GENERAL', 'attribute' => SelfUpdateService::PATH_SETTINGS]]);
+        }
+        if ($this->module instanceof Module) {
+            if ($this->module->getContentModule() === null) {
+                $query->andWhere(['not', ['model_name' => 'ADMIN', 'attribute' => ['pages_enabled', 'pages_iframe_hosts']]]);
+            } elseif (!$this->module->enablePublicPages) {
+                $query->andWhere(['not', ['model_name' => 'ADMIN', 'attribute' => 'pages_enabled']]);
+            }
         }
         $settings = $query->all();
 

@@ -22,6 +22,7 @@
     "phpunit/phpunit": "^10.5 || ^11.0 || ^12.0 || ^13.0"
   },
   "suggest": {
+    "mitisk/yii2-admin-content": "Отдельный модуль страниц и текстовых блоков",
     "mitisk/yii2-lightweight-waf": "Защита от сканеров до запуска Yii; с версией 2.1+ в админке появляется раздел «Защита»",
     "aws/aws-sdk-php": "Требуется, если вы планируете хранить файлы в Amazon S3",
     "yiisoft/yii2-imagine": "Требуется для манипуляций с изображениями (кроп, ресайз)"
@@ -29,15 +30,17 @@
   "autoload": {
     "psr-4": {
       "Mitisk\\Yii2Admin\\": ""
-    }
+    },
+    "exclude-from-classmap": ["/modules/content/"],
+    "files": ["modules/content/fallback.php"]
   },
   "scripts": {
-    "migrate": "php ../../yii migrate --migrationPath=@vendor/mitisk/yii2-admin/migrations --interactive=0",
+    "migrate": "php ../../yii admin/update/finish",
     "test": "phpunit"
   },
   "extra": {
     "branch-alias": {
-      "dev-master": "1.8.x-dev"
+      "dev-master": "1.9.x-dev"
     }
   },
   "minimum-stability": "stable"

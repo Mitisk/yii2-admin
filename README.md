@@ -38,10 +38,11 @@ composer require mitisk/yii2-admin
 composer require aws/aws-sdk-php //Если планируется использовать S3
 ```
 
-Отредактируйте db.php. Для создания таблиц в БД выполните команду:
+Отредактируйте `db.php`, подключите модуль и его компоненты в веб- и консольном конфиге,
+затем примените миграции админки и подключённого контента.
 
 ```bash
-php yii migrate --migrationPath=@vendor/mitisk/yii2-admin/migrations
+php yii admin/update/finish
 ```
 
 > После применения миграций будет создан администратор по умолчанию:
@@ -430,7 +431,7 @@ use yii\widgets\Breadcrumbs;
 Команды:
 
 ```bash
-php yii admin/update          # обновить админку и установленный WAF, применить миграции
+php yii admin/update          # обновить админку и установленные дополнения, применить миграции
 php yii admin/update/check    # показать, что найдено в окружении, без обновления
 ```
 
@@ -440,7 +441,8 @@ php yii admin/update/check    # показать, что найдено в ок�
 0 4 * * * /usr/bin/php /path/to/project/yii admin/update >> /path/to/project/runtime/admin-update.log 2>&1
 ```
 
-Команда `admin/update` обновляет `mitisk/yii2-admin` и, если установлен, `mitisk/yii2-lightweight-waf`
+Команда `admin/update` обновляет `mitisk/yii2-admin` и установленные дополнения
+`mitisk/yii2-lightweight-waf` и [`mitisk/yii2-admin-content`](modules/content/README.md)
 одним вызовом Composer. Она сохраняет режим `--no-dev`, если vendor был установлен без dev-зависимостей,
 затем в новом процессе применяет миграции модуля, очищает кэш и сохраняет версию админки.
 Composer соблюдает ограничения версий из `composer.json` проекта.

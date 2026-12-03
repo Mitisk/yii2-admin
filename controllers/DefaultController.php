@@ -158,10 +158,7 @@ class DefaultController extends BaseController
     {
         $this->layout = false;
 
-        $migrationPath = Yii::getAlias(
-            '@Mitisk/Yii2Admin/migrations'
-        );
-        $pending = $this->getPendingMigrations($migrationPath);
+        $pending = $this->getPendingMigrations();
         $savedVersion = Yii::$app->settings->get(
             'GENERAL', 'version'
         ) ?: '0.0.0';
@@ -170,7 +167,7 @@ class DefaultController extends BaseController
             'currentVersion' => Module::VERSION,
             'savedVersion' => $savedVersion,
             'pendingCount' => count($pending),
-            'pendingList' => $pending,
+            'pendingList' => array_keys($pending),
         ]);
     }
 
@@ -181,10 +178,7 @@ class DefaultController extends BaseController
      */
     public function actionRunMigrations(): Response
     {
-        $migrationPath = Yii::getAlias(
-            '@Mitisk/Yii2Admin/migrations'
-        );
-        $pending = $this->getPendingMigrations($migrationPath);
+        $pending = $this->getPendingMigrations();
 
         if (empty($pending)) {
             Yii::$app->settings->set(
@@ -201,9 +195,7 @@ class DefaultController extends BaseController
         $applied = [];
         $errors = [];
 
-        foreach ($pending as $migrationName) {
-            $file = $migrationPath . '/'
-                . $migrationName . '.php';
+        foreach ($pending as $migrationName => $file) {
             if (!is_file($file)) {
                 $errors[] = $migrationName
                     . ': файл не найден';
@@ -350,21 +342,10 @@ class DefaultController extends BaseController
     /**
      * Возвращает список непримененных миграций модуля.
      *
-     * @param string $migrationPath Путь к директории миграций
-     * @return string[] Имена классов миграций
+     * @return array<string, string> Имена классов и пути к файлам миграций
      */
-    private function getPendingMigrations(
-        string $migrationPath
-    ): array {
-        if (!is_dir($migrationPath)) {
-            return [];
-        }
-
-        $files = glob($migrationPath . '/m*.php');
-        if (!$files) {
-            return [];
-        }
-
+    private function getPendingMigrations(): array
+    {
         // Получаем уже применённые миграции
         try {
             $appliedRaw = Yii::$app->db
@@ -378,14 +359,16 @@ class DefaultController extends BaseController
         $applied = array_flip($appliedRaw);
 
         $pending = [];
-        foreach ($files as $file) {
-            $name = pathinfo($file, PATHINFO_FILENAME);
-            if (!isset($applied[$name])) {
-                $pending[] = $name;
+        foreach ($this->module->getMigrationPaths() as $path) {
+            foreach (glob($path . '/m*.php') ?: [] as $file) {
+                $name = pathinfo($file, PATHINFO_FILENAME);
+                if (!isset($applied[$name])) {
+                    $pending[$name] ??= $file;
+                }
             }
         }
 
-        sort($pending);
+        ksort($pending);
         return $pending;
     }
 }

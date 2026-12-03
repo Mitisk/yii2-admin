@@ -136,7 +136,7 @@ class ContentBlockService extends Component
         $row = $this->ensure($key, $type, $default, $meta);
         if ($row === null) {
             // Таблица недоступна: выводим значение из кода
-            return $this->renderer()->render($type, BlockValueCodec::decode($type, BlockValueCodec::encode($type, $default)), $opts);
+            return $this->renderDefault($type, $default, $opts);
         }
         $realType = BlockType::tryFrom($row['type']) ?? $type;
         $this->_used[$key] = ['name' => $row['name'], 'type' => $realType->value];
@@ -144,6 +144,12 @@ class ContentBlockService extends Component
             return null;
         }
         return $this->renderer()->render($realType, BlockValueCodec::decode($realType, $row['value']), $opts);
+    }
+
+    public function renderDefault(BlockType $type, mixed $default, array $opts = []): string
+    {
+        $value = BlockValueCodec::decode($type, BlockValueCodec::encode($type, $default));
+        return $this->renderer()->render($type, $value, $opts);
     }
 
     /**

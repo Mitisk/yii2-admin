@@ -146,6 +146,7 @@ CSS);
                 ),
             ],
             'visibleButtons' => [
+                'open' => $pages->getEnabled(),
                 'update' => $canEdit,
                 'duplicate' => $canManage,
                 'child' => $canManage,

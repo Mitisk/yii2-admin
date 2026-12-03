@@ -52,6 +52,12 @@ class ContentBlock extends Widget
     public function run(): string
     {
         $type = $this->type instanceof BlockType ? $this->type : (BlockType::tryFrom($this->type) ?? BlockType::Text);
+        $renderOptions = ['contentOptions' => $this->contentOptions, 'nl2br' => $this->nl2br];
+
+        if (!Yii::$app->has('blocks')) {
+            $html = (new ContentBlockService())->renderDefault($type, $this->default, $renderOptions);
+            return $this->options === [] ? $html : Html::tag($this->tag ?? $type->defaultTag(), $html, $this->options);
+        }
 
         /** @var ContentBlockService $blocks */
         $blocks = Yii::$app->get('blocks');
@@ -59,7 +65,7 @@ class ContentBlock extends Widget
             $this->key,
             $type,
             $this->default,
-            ['contentOptions' => $this->contentOptions, 'nl2br' => $this->nl2br],
+            $renderOptions,
             ['name' => $this->name, 'hint' => $this->hint, 'group' => $this->group]
         );
         if ($html === null) {

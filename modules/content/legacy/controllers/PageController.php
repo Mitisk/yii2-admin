@@ -24,6 +24,11 @@ use yii\web\Response;
  */
 class PageController extends BaseController
 {
+    public function getViewPath(): string
+    {
+        return dirname(__DIR__, 2) . '/views/page';
+    }
+
     public function behaviors(): array
     {
         return [
@@ -147,6 +152,9 @@ class PageController extends BaseController
     /** Ссылка предпросмотра для заказчика (JSON, для кнопки в форме и Admin Bar). */
     public function actionPreviewLink(int $id): Response
     {
+        if (!Yii::$app->pages->getEnabled()) {
+            throw new NotFoundHttpException('Предпросмотр страниц отключён.');
+        }
         $page = $this->findPage($id);
         return $this->asJson(['ok' => true, 'url' => Url::to(Yii::$app->pages->previewUrl($page), true)]);
     }

@@ -63,8 +63,10 @@ CSS);
             <?php if (!$page->isNewRecord): ?>
                 <div class="page-url mb-24">
                     <span>Адрес: <code>/<?= Html::encode($page->path) ?></code></span>
-                    <?= Html::a('Открыть на сайте', $page->isLive() ? Yii::$app->pages->url($page) : Yii::$app->pages->previewUrl($page), ['target' => '_blank']) ?>
-                    <a href="#" data-preview-link="<?= Url::to(['preview-link', 'id' => $page->id]) ?>">Ссылка для заказчика</a>
+                    <?php if (Yii::$app->pages->getEnabled()): ?>
+                        <?= Html::a('Открыть на сайте', $page->isLive() ? Yii::$app->pages->url($page) : Yii::$app->pages->previewUrl($page), ['target' => '_blank']) ?>
+                        <a href="#" data-preview-link="<?= Url::to(['preview-link', 'id' => $page->id]) ?>">Ссылка для заказчика</a>
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
             <?= $this->render('_editor', ['form' => $form, 'af' => $af]) ?>

@@ -42,13 +42,13 @@ require_once dirname($autoload) . '/yiisoft/yii2/Yii.php';
 
 Yii::setAlias('@Mitisk/Yii2Admin', dirname(__DIR__));
 
-TestApp::console();
+TestApp::console(withModule: true);
 ob_start();
 $code = Yii::$app->runAction('migrate/up', [
     'interactive' => 0,
     'color' => false,
     'migrationPath' => [
-        '@Mitisk/Yii2Admin/migrations',
+        ...Module::getInstance()->getMigrationPaths(),
         '@Mitisk/Yii2Admin/tests/_app/migrations',
     ],
 ]);

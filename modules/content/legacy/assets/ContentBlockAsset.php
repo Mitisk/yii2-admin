@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Mitisk\Yii2Admin\assets;
 
+use yii\web\AssetBundle;
 
 /**
  * Страницы раздела «Контент» → «Текстовые блоки».
  */
-class ContentBlockAsset extends PackageAsset
+class ContentBlockAsset extends AssetBundle
 {
+    public $sourcePath = __DIR__ . '/../../assets';
+
     public $js = [
         'js/page/content-block.min.js',
     ];

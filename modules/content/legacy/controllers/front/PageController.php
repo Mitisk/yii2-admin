@@ -22,6 +22,15 @@ use yii\web\Response;
  */
 class PageController extends Controller
 {
+    public function beforeAction($action): bool
+    {
+        if (!Yii::$app->has('pages') || !$this->pages()->getEnabled()) {
+            throw new NotFoundHttpException('Страница не найдена.');
+        }
+
+        return parent::beforeAction($action);
+    }
+
     /** Страница по id из {@see \Mitisk\Yii2Admin\components\PageUrlRule}. */
     public function actionView(int $id): string|Response
     {
@@ -66,9 +75,6 @@ class PageController extends Controller
 
     public function actionSitemap(): Response
     {
-        if (!$this->pages()->getEnabled()) {
-            throw new NotFoundHttpException('Страница не найдена.');
-        }
         $xml ='<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
         foreach ($this->pages()->sitemapEntries() as $entry) {
             $xml .= '  <url><loc>' . Html::encode(Url::to($entry['loc'], true)) . '</loc>'
