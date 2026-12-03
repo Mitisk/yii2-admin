@@ -11,6 +11,8 @@
  * @var bool|null                                      $constraintAllows
  * @var array                                          $checks
  * @var bool                                           $canRun
+ * @var bool                                           $canPreview
+ * @var bool                                           $canRetryFinish
  * @var array                                          $state
  * @var string                                         $log
  * @var string                                         $yiiScript
@@ -19,7 +21,6 @@
 
 use Mitisk\Yii2Admin\components\SelfUpdateService;
 use yii\helpers\Html;
-use yii\helpers\Json;
 use yii\helpers\Url;
 
 $this->title = 'Обновление админки';
@@ -91,11 +92,16 @@ $cronLine = '0 4 * * * ' . $manualCmd . ' >> ' . dirname($yiiScript) . '/runtime
     <?= Html::a('Настроить пути к PHP и Composer', ['/admin/settings/index', 'tab' => 'GENERAL', '#' => 'update-paths']) ?>
 
     <div class="flex items-center gap10 mt-20 flex-wrap">
-        <button type="button" id="btn-update-start" class="tf-button w208"
+        <button type="button" class="tf-button w208" data-update-mode="update" data-available="<?= (int)$canRun ?>"
                 <?= ($canRun && !$isRunning) ? '' : 'disabled' ?>>
             <i class="icon-arrow-up-circle"></i>
-            <?= $isRunning ? 'Выполняется...' : 'Обновить сейчас' ?>
+            Обновить сейчас
         </button>
+        <button type="button" class="tf-button style-2" data-update-mode="preview" data-available="<?= (int)$canPreview ?>"
+                <?= ($canPreview && !$isRunning) ? '' : 'disabled' ?>>Проверить обновление</button>
+        <button type="button" class="tf-button style-2" data-update-mode="retry-finish" data-available="<?= (int)$canRetryFinish ?>"
+                <?= ($canRetryFinish && !$isRunning && $state['finish_pending']) ? '' : 'disabled' ?>
+                <?= $state['finish_pending'] ? '' : 'style="display:none"' ?>>Повторить миграции и завершение</button>
         <a href="<?= Url::to(['update']) ?>" class="tf-button style-2"><i class="icon-refresh-ccw"></i></a>
         <span class="body-text" id="update-status-text" style="color:#64748b;">
             <?= Html::encode($state['message'] ?? '') ?>
@@ -128,6 +134,12 @@ $cronLine = '0 4 * * * ' . $manualCmd . ' >> ' . dirname($yiiScript) . '/runtime
     <h4 class="mb-16">Ручной запуск и cron</h4>
     <p class="body-text mb-10">Команда обновляет указанные выше пакеты, применяет миграции, очищает кэш и записывает версию админки.</p>
     <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($manualCmd) ?></pre>
+    <p class="body-text mb-10">План Composer с текущими и целевыми версиями:</p>
+    <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($manualCmd . ' --mode=preview') ?></pre>
+    <?php if ($state['finish_pending']) : ?>
+        <p class="body-text mb-10">Повторить постобработку после успешного Composer:</p>
+        <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($manualCmd . ' --mode=retry-finish') ?></pre>
+    <?php endif; ?>
 
     <p class="body-text mb-10">Чтобы обновляться автоматически (например, каждую ночь в 4:00), добавьте в crontab пользователя-владельца файлов проекта:</p>
     <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($cronLine) ?></pre>
@@ -147,24 +159,26 @@ $cronLine = '0 4 * * * ' . $manualCmd . ' >> ' . dirname($yiiScript) . '/runtime
 <?php
 $startUrl = Url::to(['update-start']);
 $statusUrl = Url::to(['update-status']);
-$initialState = Json::encode($state);
 $isRunningJs = $isRunning ? 'true' : 'false';
-$currentVersionJs = Json::encode($currentVersion);
+$finishPendingJs = $state['finish_pending'] ? 'true' : 'false';
 
 $this->registerJs(<<<JS
 (function () {
-    var btn = document.getElementById('btn-update-start');
+    var buttons = Array.from(document.querySelectorAll('[data-update-mode]'));
     var logBox = document.getElementById('update-log-box');
     var logEl = document.getElementById('update-log');
     var statusText = document.getElementById('update-status-text');
     var timer = null;
     var running = {$isRunningJs};
-    var startedVersion = {$currentVersionJs};
+    var finishPending = {$finishPendingJs};
 
     function setRunning(flag) {
         running = flag;
-        btn.disabled = flag;
-        btn.innerHTML = '<i class="icon-arrow-up-circle"></i> ' + (flag ? 'Выполняется...' : 'Обновить сейчас');
+        buttons.forEach(function (button) {
+            var retry = button.dataset.updateMode === 'retry-finish';
+            button.disabled = flag || button.dataset.available !== '1' || (retry && !finishPending);
+            if (retry) { button.style.display = finishPending ? '' : 'none'; }
+        });
     }
 
     function poll() {
@@ -181,8 +195,9 @@ $this->registerJs(<<<JS
                 if (st.status === 'finished' || st.status === 'failed') {
                     clearInterval(timer);
                     timer = null;
+                    finishPending = Boolean(st.finish_pending);
                     setRunning(false);
-                    if (st.status === 'finished') {
+                    if (st.status === 'finished' && st.mode !== 'preview') {
                         statusText.textContent = 'Обновление завершено' + (st.version_to ? ': v' + st.version_to : '') + '. Страница перезагрузится...';
                         setTimeout(function () { window.location.reload(); }, 2500);
                     }
@@ -197,12 +212,14 @@ $this->registerJs(<<<JS
         timer = setInterval(poll, 2000);
     }
 
-    btn.addEventListener('click', function () {
+    function start(mode) {
         if (running) { return; }
-        if (!confirm('Запустить обновление админки? Во время обновления админка может быть недоступна несколько секунд.')) { return; }
+        if (mode === 'update' && !confirm('Запустить обновление админки? Во время обновления админка может быть недоступна несколько секунд.')) { return; }
         setRunning(true);
+        statusText.textContent = 'Запускаю…';
         var fd = new FormData();
         fd.append(yii.getCsrfParam(), yii.getCsrfToken());
+        fd.append('mode', mode);
         fetch('{$startUrl}', {method: 'POST', body: fd, credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}})
             .then(function (r) { return r.json(); })
             .then(function (data) {
@@ -218,6 +235,10 @@ $this->registerJs(<<<JS
                 setRunning(false);
                 statusText.textContent = 'Ошибка запроса';
             });
+    }
+
+    buttons.forEach(function (button) {
+        button.addEventListener('click', function () { start(button.dataset.updateMode); });
     });
 
     if (running) { startPolling(); }

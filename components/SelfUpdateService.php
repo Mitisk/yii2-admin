@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mitisk\Yii2Admin\components;
 
 use Mitisk\Yii2Admin\Module;
+use Mitisk\Yii2Admin\models\Settings;
 use Yii;
 use yii\base\Component;
 use yii\helpers\FileHelper;
@@ -34,6 +35,10 @@ class SelfUpdateService extends Component
 
     public const PATH_SETTINGS = ['php_path', 'composer_path'];
 
+    public const MODE_UPDATE = 'update';
+    public const MODE_PREVIEW = 'preview';
+    public const MODE_RETRY_FINISH = 'retry-finish';
+
     public const STATUS_IDLE = 'idle';
     public const STATUS_STARTING = 'starting';
     public const STATUS_RUNNING = 'running';
@@ -42,6 +47,7 @@ class SelfUpdateService extends Component
 
     /** Через сколько секунд незавершённое обновление считается зависшим. */
     public const STALE_AFTER = 1800;
+    private const START_TIMEOUT = 30;
 
     private const STATE_SECTION = 'HIDDEN';
     private const STATE_KEY = 'admin_update_state';
@@ -344,9 +350,19 @@ class SelfUpdateService extends Component
         return $checks;
     }
 
-    public function canRunInBackground(): bool
+    private function checksForMode(string $mode): array
     {
-        foreach ($this->checkBackground() as $check) {
+        $skip = match ($mode) {
+            self::MODE_PREVIEW => ['writable'],
+            self::MODE_RETRY_FINISH => ['writable', 'composer', 'composer_json'],
+            default => [],
+        };
+        return array_filter($this->checkBackground(), static fn ($check) => !in_array($check['key'], $skip, true));
+    }
+
+    public function canRunInBackground(string $mode = self::MODE_UPDATE): bool
+    {
+        foreach ($this->checksForMode($mode) as $check) {
             if (!$check['ok']) {
                 return false;
             }
@@ -377,13 +393,16 @@ class SelfUpdateService extends Component
             'exit_code' => null,
             'version_from' => null,
             'version_to' => null,
+            'mode' => self::MODE_UPDATE,
+            'finish_pending' => false,
         ];
 
         // Зависшее обновление: процесс умер или прошло слишком много времени
         if (in_array($state['status'], [self::STATUS_STARTING, self::STATUS_RUNNING], true)) {
             $age = time() - (int)($state['started_at'] ?? 0);
             $dead = $state['pid'] && !$this->isProcessAlive((int)$state['pid']);
-            if ($age > self::STALE_AFTER || ($dead && $age > 15)) {
+            $neverStarted = $state['status'] === self::STATUS_STARTING && $age > self::START_TIMEOUT;
+            if ($neverStarted || $age > self::STALE_AFTER || ($dead && $age > 15)) {
                 $state['status'] = self::STATUS_FAILED;
                 $state['message'] = 'Процесс обновления завершился без результата (зависание или падение).';
                 $state['finished_at'] = time();
@@ -467,12 +486,35 @@ class SelfUpdateService extends Component
      *
      * @throws \RuntimeException если запуск невозможен.
      */
-    public function startBackground(): array
+    public function startBackground(string $mode = self::MODE_UPDATE): array
+    {
+        $this->validateMode($mode);
+        $logDir = Yii::getAlias('@runtime') . '/admin-update';
+        FileHelper::createDirectory($logDir);
+        $lock = fopen($logDir . '/start.lock', 'c');
+        if ($lock === false) {
+            throw new \RuntimeException('Не удалось открыть файл блокировки запуска.');
+        }
+        try {
+            if (!flock($lock, LOCK_EX | LOCK_NB)) {
+                throw new \RuntimeException('Другая операция уже запускается.');
+            }
+            return $this->launchBackground($mode, $logDir);
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    private function launchBackground(string $mode, string $logDir): array
     {
         if ($this->isRunning()) {
             throw new \RuntimeException('Обновление уже выполняется.');
         }
-        foreach ($this->checkBackground() as $check) {
+        $state = $this->getState();
+        if ($mode === self::MODE_RETRY_FINISH && !$state['finish_pending']) {
+            throw new \RuntimeException('Нет незавершённых миграций после обновления.');
+        }
+        foreach ($this->checksForMode($mode) as $check) {
             if (!$check['ok']) {
                 throw new \RuntimeException($check['hint']);
             }
@@ -480,20 +522,19 @@ class SelfUpdateService extends Component
 
         $php = $this->findPhp();
         $yii = $this->getYiiScript();
-        $logDir = Yii::getAlias('@runtime') . '/admin-update';
-        FileHelper::createDirectory($logDir);
-        $log = $logDir . '/' . date('Ymd_His') . '.log';
+        $log = $logDir . '/' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.log';
         file_put_contents($log, '[' . date('Y-m-d H:i:s') . "] Запуск обновления из админки...\n");
 
         $env = '';
-        foreach ($this->getComposerEnv() as $name => $value) {
+        foreach ($mode === self::MODE_RETRY_FINISH ? [] : $this->getComposerEnv() as $name => $value) {
             $env .= $name . '=' . escapeshellarg($value) . ' ';
         }
 
-        $inner = $env . escapeshellarg($php) . ' ' . escapeshellarg($yii) . ' admin/update --from-web=1';
+        $inner = $env . escapeshellarg($php) . ' ' . escapeshellarg($yii)
+            . ' admin/update --from-web=1 --mode=' . escapeshellarg($mode);
         $cmd = 'nohup env ' . $inner . ' >> ' . escapeshellarg($log) . ' 2>&1 & echo $!';
 
-        $this->saveState([
+        $state = [
             'status' => self::STATUS_STARTING,
             'started_at' => time(),
             'finished_at' => null,
@@ -503,7 +544,10 @@ class SelfUpdateService extends Component
             'exit_code' => null,
             'version_from' => Module::VERSION,
             'version_to' => null,
-        ]);
+            'mode' => $mode,
+            'finish_pending' => $state['finish_pending'],
+        ];
+        $this->saveState($state);
 
         $descriptors = [
             0 => ['file', '/dev/null', 'r'],
@@ -519,7 +563,12 @@ class SelfUpdateService extends Component
         fclose($pipes[1]);
         proc_close($process);
 
-        return $this->updateState(['pid' => $pid ?: null]);
+        if ($pid <= 0) {
+            $this->updateState(['status' => self::STATUS_FAILED, 'message' => 'Не удалось запустить процесс.', 'finished_at' => time()]);
+            throw new \RuntimeException('Не удалось запустить фоновый процесс.');
+        }
+        // PID и состояние записывает сам ребёнок. Родитель мог бы перезаписать уже готовый результат.
+        return $state;
     }
 
     /**
@@ -529,17 +578,28 @@ class SelfUpdateService extends Component
      *
      * @return int Код завершения (0 — успех).
      */
-    public function run(callable $out, bool $fromWeb = false): int
+    public function run(callable $out, bool $fromWeb = false, string $mode = self::MODE_UPDATE): int
     {
+        $this->validateMode($mode);
         $lockFile = Yii::getAlias('@runtime') . '/admin-update.lock';
         FileHelper::createDirectory(dirname($lockFile));
         $lock = fopen($lockFile, 'c');
-        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        if (!$lock) {
+            $out('Не удалось открыть файл блокировки обновления.');
+            return 2;
+        }
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            fclose($lock);
             $out('Обновление уже выполняется (lock: ' . $lockFile . ').');
             return 2;
         }
 
         $state = $this->getState();
+        if ($mode === self::MODE_RETRY_FINISH && !$state['finish_pending']) {
+            fclose($lock);
+            $out('Нет незавершённых миграций после обновления.');
+            return 2;
+        }
         if (!$fromWeb || $state['status'] !== self::STATUS_STARTING) {
             // Ручной запуск — заводим новое состояние
             $state = [
@@ -552,6 +612,8 @@ class SelfUpdateService extends Component
                 'exit_code' => null,
                 'version_from' => Module::VERSION,
                 'version_to' => null,
+                'mode' => $mode,
+                'finish_pending' => $state['finish_pending'],
             ];
             $this->saveState($state);
         } else {
@@ -560,7 +622,7 @@ class SelfUpdateService extends Component
 
         $exit = 1;
         try {
-            $exit = $this->doRun($out);
+            $exit = $this->doRun($out, $mode);
         } catch (\Throwable $e) {
             $out('ОШИБКА: ' . $e->getMessage());
             $exit = 1;
@@ -571,7 +633,7 @@ class SelfUpdateService extends Component
                 'finished_at' => time(),
                 'exit_code' => $exit,
                 'message' => $exit === 0
-                    ? 'Обновление завершено.'
+                    ? ($mode === self::MODE_PREVIEW ? 'Проверка обновления завершена. План Composer показан в логе.' : 'Обновление завершено.')
                     : ($final['message'] ?: 'Обновление завершилось с ошибкой (код ' . $exit . ').'),
             ]));
             flock($lock, LOCK_UN);
@@ -584,11 +646,37 @@ class SelfUpdateService extends Component
     /**
      * @param callable(string): void $out
      */
-    private function doRun(callable $out): int
+    private function validateMode(string $mode): void
+    {
+        if (!in_array($mode, [self::MODE_UPDATE, self::MODE_PREVIEW, self::MODE_RETRY_FINISH], true)) {
+            throw new \InvalidArgumentException('Неизвестный режим обновления.');
+        }
+    }
+
+    private function doRun(callable $out, string $mode): int
+    {
+        $out('Корень проекта: ' . $this->getProjectRoot());
+        $out('Текущая версия модуля: ' . Module::VERSION);
+        if ($mode === self::MODE_RETRY_FINISH) {
+            return $this->runFinish($out);
+        }
+        if ($mode === self::MODE_UPDATE && $this->getYiiScript() === null) {
+            $out('Не найден консольный скрипт yii.');
+            return 1;
+        }
+
+        $code = $this->runComposer($out, $mode === self::MODE_PREVIEW);
+        if ($code !== 0 || $mode === self::MODE_PREVIEW) {
+            return $code;
+        }
+        $this->updateState(['finish_pending' => true]);
+        return $this->runFinish($out);
+    }
+
+    /** @param callable(string): void $out */
+    private function runComposer(callable $out, bool $preview): int
     {
         $root = $this->getProjectRoot();
-        $out('Корень проекта: ' . $root);
-        $out('Текущая версия модуля: ' . Module::VERSION);
 
         $composer = $this->findComposer();
         if ($composer === null) {
@@ -597,18 +685,12 @@ class SelfUpdateService extends Component
             $out($message);
             return 1;
         }
-        $php = $this->findPhp() ?: PHP_BINARY;
-        $yii = $this->getYiiScript();
-        if ($yii === null) {
-            $out('Не найден консольный скрипт yii.');
-            return 1;
-        }
-
         $constraint = $this->getConstraint();
         $out('Ограничение в composer.json: ' . ($constraint ?? 'не найдено'));
 
         // 1. composer update
-        $args = array_merge($composer, ['update'], $this->getUpdatePackages(), [
+        $packages = $this->getUpdatePackages();
+        $args = array_merge($composer, ['update'], $packages, [
             '--with-dependencies',
             '--no-interaction',
             '--no-progress',
@@ -618,20 +700,57 @@ class SelfUpdateService extends Component
         if ($this->isInstalledWithoutDev()) {
             $args[] = '--no-dev';
         }
+        if ($preview) {
+            array_push($args, '--dry-run', '--no-scripts', '--no-ansi');
+        } else {
+            $this->updateState(['finish_pending' => false]);
+        }
         $out('');
         $out('> ' . implode(' ', $args));
-        $code = $this->exec($args, $root, $this->getComposerEnv(), $out);
+        $targets = [];
+        $logger = $preview ? static function (string $line) use ($out, $packages, &$targets): void {
+            if (preg_match('/^\s*-\s+(Upgrading|Downgrading|Updating|Installing|Locking|Removing)\s+(\S+)\s+\(([^)]+)\)/', $line, $match)
+                && in_array($match[2], $packages, true)
+            ) {
+                $versions = explode(' => ', $match[3], 2);
+                $targets[$match[2]] = $match[1] === 'Removing' ? 'удаление' : end($versions);
+            }
+            $out($line);
+        } : $out;
+        $code = $this->exec($args, $root, $this->getComposerEnv(), $logger);
         if ($code !== 0) {
             $this->updateState(['message' => 'composer update завершился с кодом ' . $code . '.']);
-            return $code;
+        } elseif ($preview) {
+            $metadata = $this->getInstalledMetadata();
+            $installed = $metadata['packages'] ?? $metadata;
+            $versions = is_array($installed) ? array_column($installed, 'version', 'name') : [];
+            $out('');
+            $out('План обновления пакетов:');
+            foreach ($packages as $package) {
+                $current = $versions[$package] ?? 'не определена';
+                $out($package . ': ' . $current . ' → ' . ($targets[$package] ?? $current));
+            }
         }
+        return $code;
+    }
 
-        // 2. Пост-шаги в новом процессе, чтобы загрузился уже обновлённый код
+    /** @param callable(string): void $out */
+    private function runFinish(callable $out): int
+    {
+        $php = $this->findPhp() ?: PHP_BINARY;
+        $yii = $this->getYiiScript();
+        if ($yii === null) {
+            $out('Не найден консольный скрипт yii.');
+            return 1;
+        }
         $out('');
         $out('> ' . $php . ' ' . $yii . ' admin/update/finish');
-        $code = $this->exec([$php, $yii, 'admin/update/finish'], $root, [], $out);
+        $code = $this->exec([$php, $yii, 'admin/update/finish'], $this->getProjectRoot(), [], $out);
+        Settings::clearCache(self::STATE_SECTION);
         if ($code !== 0) {
             $this->updateState(['message' => 'Миграции или пост-обработка завершились с кодом ' . $code . '.']);
+        } else {
+            $this->updateState(['finish_pending' => false]);
         }
         return $code;
     }
@@ -668,8 +787,11 @@ class SelfUpdateService extends Component
             Yii::$app->authManager->invalidateCache();
         }
 
-        Yii::$app->settings->set('GENERAL', 'version', Module::VERSION, 'string');
-        $this->updateState(['version_to' => Module::VERSION]);
+        if (!Yii::$app->settings->set('GENERAL', 'version', Module::VERSION, 'string')) {
+            $out('Не удалось сохранить установленную версию.');
+            return 1;
+        }
+        $this->updateState(['version_to' => Module::VERSION, 'finish_pending' => false]);
         $out('Версия ' . Module::VERSION . ' сохранена в настройках.');
         return 0;
     }

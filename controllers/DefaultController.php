@@ -274,6 +274,8 @@ class DefaultController extends BaseController
             'constraintAllows' => $service->constraintAllows($constraint, $latest),
             'checks' => $service->checkBackground(),
             'canRun' => $service->canRunInBackground(),
+            'canPreview' => $service->canRunInBackground(SelfUpdateService::MODE_PREVIEW),
+            'canRetryFinish' => $service->canRunInBackground(SelfUpdateService::MODE_RETRY_FINISH),
             'state' => $service->getState(),
             'log' => $service->readLog(),
             'yiiScript' => $service->getYiiScript() ?? ($service->getProjectRoot() . '/yii'),
@@ -292,7 +294,11 @@ class DefaultController extends BaseController
         /** @var SelfUpdateService $service */
         $service = Yii::createObject(SelfUpdateService::class);
         try {
-            $state = $service->startBackground();
+            $mode = Yii::$app->request->post('mode', SelfUpdateService::MODE_UPDATE);
+            if (!is_string($mode)) {
+                throw new \InvalidArgumentException('Неизвестный режим обновления.');
+            }
+            $state = $service->startBackground($mode);
             return ['success' => true, 'state' => $state];
         } catch (\Throwable $e) {
             return ['success' => false, 'message' => $e->getMessage()];
@@ -313,6 +319,7 @@ class DefaultController extends BaseController
 
         // После замены файлов сбрасываем opcache, чтобы FPM увидел новый код
         if ($state['status'] === SelfUpdateService::STATUS_FINISHED
+            && $state['mode'] !== SelfUpdateService::MODE_PREVIEW
             && function_exists('opcache_reset')
             && empty($state['opcache_reset'])
         ) {

@@ -29,9 +29,11 @@ class UpdateController extends Controller
     /** @var bool Внутренний флаг: запуск инициирован из админки. */
     public $fromWeb = false;
 
+    public $mode = SelfUpdateService::MODE_UPDATE;
+
     public function options($actionID): array
     {
-        return array_merge(parent::options($actionID), $actionID === 'index' ? ['fromWeb'] : []);
+        return array_merge(parent::options($actionID), $actionID === 'index' ? ['fromWeb', 'mode'] : []);
     }
 
     /**
@@ -42,7 +44,8 @@ class UpdateController extends Controller
         $service = Yii::createObject(SelfUpdateService::class);
         $code = $service->run(
             fn(string $line) => $this->stdout($line . PHP_EOL),
-            (bool)$this->fromWeb
+            (bool)$this->fromWeb,
+            (string)$this->mode
         );
         $this->stdout($code === 0 ? "Готово.\n" : "Завершено с ошибкой (код {$code}).\n");
         return $code;
