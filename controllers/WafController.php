@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mitisk\Yii2Admin\controllers;
 
+use Mitisk\Waf\IpTools;
 use Mitisk\Waf\SettingsException;
 use Mitisk\Waf\WafControl;
 use Mitisk\Yii2Admin\components\BaseController;
@@ -23,6 +24,12 @@ class WafController extends BaseController
     private const LIST_LIMIT = 300;
     /** Блокировок на странице списка (WAF 2.2+; раньше показывались первые LIST_LIMIT) */
     private const BLOCKS_PER_PAGE = 50;
+    private const BLOCK_REASONS = [
+        'pattern' => 'Совпадение с шаблоном',
+        'not_found' => 'Повторные 404',
+        'manual' => 'Вручную',
+        'legacy' => 'Из прежнего списка',
+    ];
 
     /**
      * {@inheritdoc}
@@ -83,16 +90,34 @@ class WafController extends BaseController
 
         // WAF 2.2+: счётчик без чтения файлов и список по страницам; старее — первые LIST_LIMIT записей
         $bulk = WafControl::API >= 2;
+        $request = Yii::$app->request;
+        $ip = $request->get('blockIp', '');
+        $ip = is_string($ip) ? substr(trim($ip), 0, 64) : '';
+        $reason = $request->get('blockReason', '');
+        $reason = is_string($reason) && isset(self::BLOCK_REASONS[$reason]) ? $reason : '';
+        $filter = ['blockIp' => $ip, 'blockReason' => $reason];
+        $filterActive = $ip !== '' || $reason !== '';
+
         $blocksPage = 1;
         $blocksPages = 1;
-        if ($bulk) {
+        if ($filterActive) {
+            $all = $control->blocks(PHP_INT_MAX);
+            $blocksTotal = count($all);
+            $matches = $this->filterBlocks($all, $ip, $reason);
+            $blocksMatched = count($matches);
+            $blocksPages = max(1, (int)ceil($blocksMatched / self::BLOCKS_PER_PAGE));
+            $blocksPage = min($blocksPages, max(1, (int)$request->get('blocksPage', 1)));
+            $blocks = array_slice($matches, ($blocksPage - 1) * self::BLOCKS_PER_PAGE, self::BLOCKS_PER_PAGE);
+        } elseif ($bulk) {
             $blocksTotal = $control->blocksCount();
+            $blocksMatched = $blocksTotal;
             $blocksPages = max(1, (int)ceil($blocksTotal / self::BLOCKS_PER_PAGE));
             $blocksPage = min($blocksPages, max(1, (int)Yii::$app->request->get('blocksPage', 1)));
             $blocks = $control->blocksPage(self::BLOCKS_PER_PAGE, ($blocksPage - 1) * self::BLOCKS_PER_PAGE);
         } else {
             $all = $control->blocks();
             $blocksTotal = count($all);
+            $blocksMatched = $blocksTotal;
             $blocks = array_slice($all, 0, self::LIST_LIMIT);
         }
 
@@ -106,6 +131,10 @@ class WafController extends BaseController
             'storageDir' => $control->storageDir(),
             'blocks' => $blocks,
             'blocksTotal' => $blocksTotal,
+            'blocksMatched' => $blocksMatched,
+            'blockReasons' => self::BLOCK_REASONS,
+            'blockFilter' => $filter,
+            'blockFilterActive' => $filterActive,
             'events' => $control->events(self::LIST_LIMIT),
             'stats' => $control->stats(7),
             'myIp' => WafBridge::clientIp(),
@@ -116,6 +145,33 @@ class WafController extends BaseController
                 'matchQuery' => $config->matchQuery,
             ]),
         ]);
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $blocks
+     * @return array<int, array<string, mixed>>
+     */
+    private function filterBlocks(array $blocks, string $ip, string $reason): array
+    {
+        $normalized = IpTools::normalize($ip);
+        $banKey = $normalized === null ? null : IpTools::banKey($normalized);
+        $matches = array_filter($blocks, static function (array $block) use ($ip, $reason, $banKey): bool {
+            if ($reason !== '' && ($block['reason'] ?? '') !== $reason) {
+                return false;
+            }
+            if ($ip === '') {
+                return true;
+            }
+            if ($banKey !== null) {
+                return ($block['key'] ?? '') === $banKey;
+            }
+            return stripos((string)($block['ip'] ?? ''), $ip) !== false
+                || stripos((string)($block['key'] ?? ''), $ip) !== false;
+        });
+        usort($matches, static fn (array $a, array $b) =>
+            [($b['until'] ?? 0) ?: PHP_INT_MAX, $b['at'] ?? 0] <=> [($a['until'] ?? 0) ?: PHP_INT_MAX, $a['at'] ?? 0]
+        );
+        return $matches;
     }
 
     /**

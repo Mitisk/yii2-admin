@@ -171,6 +171,24 @@ final class WafSectionTest extends TestCase
         self::assertStringContainsString('Повторные 404', $html);
     }
 
+    public function testBlockFiltersAndNotFoundDetails(): void
+    {
+        $this->loginAs(self::ADMIN_ID);
+        $this->automaticBlock('203.0.113.12');
+        $storage = new \Mitisk\Waf\Storage($this->storageDir);
+        $storage->saveBlock([
+            'key' => '203.0.113.11', 'ip' => '203.0.113.11', 'at' => time(), 'until' => 0,
+            'uri' => '/missing-c', 'reason' => 'not_found',
+            'not_found' => ['count' => 3, 'window' => 60, 'paths' => ['/missing-a', '/missing-b', '/missing-c']],
+        ]);
+
+        $html = (string) $this->runAction('admin/waf/index', ['blockIp' => '203.0.113.', 'blockReason' => 'not_found']);
+        self::assertStringContainsString('203.0.113.11', $html);
+        self::assertStringNotContainsString('203.0.113.12', $html);
+        self::assertStringContainsString('Уникальных путей: 3 за окно в 60 сек.', $html);
+        self::assertStringContainsString('<code>/missing-a</code>', $html);
+    }
+
     public function testInvalidSettingsAreNotSaved(): void
     {
         $this->loginAs(self::ADMIN_ID);

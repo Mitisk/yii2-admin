@@ -9,6 +9,10 @@
  * @var string $storageDir
  * @var array<int, array<string, mixed>> $blocks
  * @var int $blocksTotal
+ * @var int $blocksMatched
+ * @var array<string, string> $blockReasons
+ * @var array{blockIp: string, blockReason: string} $blockFilter
+ * @var bool $blockFilterActive
  * @var bool $bulk          WAF 2.2+: страницы списка, «Снять все», потолок блокировок
  * @var int $blocksPage
  * @var int $blocksPages
@@ -304,6 +308,16 @@ $this->params['recordCount'] = $blocksTotal;
 
 <?php /* ─── Заблокированные ───────────────────────────────── */ ?>
 <div class="tab-pane fade" id="tab-blocks" role="tabpanel">
+    <?= Html::beginForm(['index', '#' => 'blocks'], 'get', ['class' => 'toolbar-card toolbar-compact']) ?>
+        <?= Html::textInput('blockIp', $blockFilter['blockIp'], ['class' => 'form-control', 'placeholder' => 'IP или сеть', 'aria-label' => 'Поиск по IP', 'maxlength' => 64]) ?>
+        <?= Html::dropDownList('blockReason', $blockFilter['blockReason'], $blockReasons, ['class' => 'form-control', 'prompt' => 'Все причины', 'aria-label' => 'Причина блокировки']) ?>
+        <button type="submit" class="tf-button style-2">Найти</button>
+        <?php if ($blockFilterActive) : ?>
+            <?= Html::a('Сбросить', ['index', '#' => 'blocks'], ['class' => 'tf-button style-2']) ?>
+            <span class="body-text">Найдено: <?= $blocksMatched ?></span>
+        <?php endif; ?>
+    <?= Html::endForm() ?>
+
     <form method="post" action="<?= Url::to(['block']) ?>" class="toolbar-card toolbar-compact">
         <?= $csrf ?>
         <input type="text" class="form-control" name="ip" placeholder="IP-адрес" required>
@@ -348,7 +362,7 @@ $this->params['recordCount'] = $blocksTotal;
                 </thead>
                 <tbody>
                 <?php if ($blocks === []) : ?>
-                    <tr><td colspan="5" style="text-align:center;padding:40px;color:var(--Note);">Сейчас никто не заблокирован</td></tr>
+                    <tr><td colspan="5" style="text-align:center;padding:40px;color:var(--Note);"><?= $blockFilterActive ? 'Блокировки по фильтру не найдены' : 'Сейчас никто не заблокирован' ?></td></tr>
                 <?php endif; ?>
                 <?php foreach ($blocks as $block) :
                     $key = (string)($block['key'] ?? '');
@@ -372,6 +386,7 @@ $this->params['recordCount'] = $blocksTotal;
                                 <?php endif; ?>
                                 <code><?= Html::encode((string)($block['uri'] ?? '')) ?></code>
                                 <br><span style="font-size:11px;"><?= Html::encode((string)($block['ua'] ?? '')) ?></span>
+                                <?= $this->render('_not_found', ['details' => $block['not_found'] ?? null]) ?>
                             <?php endif; ?>
                         </td>
                         <td>
@@ -392,17 +407,17 @@ $this->params['recordCount'] = $blocksTotal;
             </table>
         </div>
     </div>
-    <?php if ($bulk && $blocksPages > 1) : ?>
+    <?php if ($blocksPages > 1) : ?>
         <div class="waf-pager mt-3">
             <?php if ($blocksPage > 1) : ?>
-                <a class="tf-button style-1" href="<?= Url::to(['index', 'blocksPage' => $blocksPage - 1, '#' => 'blocks']) ?>">← Новее</a>
+                <?= Html::a('← Новее', ['index', 'blocksPage' => $blocksPage - 1, '#' => 'blocks'] + $blockFilter, ['class' => 'tf-button style-1']) ?>
             <?php endif; ?>
-            <span class="body-text">Страница <?= $blocksPage ?> из <?= $blocksPages ?> · всего <?= $blocksTotal ?></span>
+            <span class="body-text">Страница <?= $blocksPage ?> из <?= $blocksPages ?> · всего <?= $blocksMatched ?></span>
             <?php if ($blocksPage < $blocksPages) : ?>
-                <a class="tf-button style-1" href="<?= Url::to(['index', 'blocksPage' => $blocksPage + 1, '#' => 'blocks']) ?>">Старее →</a>
+                <?= Html::a('Старее →', ['index', 'blocksPage' => $blocksPage + 1, '#' => 'blocks'] + $blockFilter, ['class' => 'tf-button style-1']) ?>
             <?php endif; ?>
         </div>
-    <?php elseif ($blocksTotal > count($blocks)) : ?>
+    <?php elseif (!$blockFilterActive && $blocksTotal > count($blocks)) : ?>
         <div class="body-text mt-3">Показаны последние <?= count($blocks) ?> из <?= $blocksTotal ?>.</div>
     <?php endif; ?>
 </div>
@@ -445,6 +460,7 @@ $this->params['recordCount'] = $blocksTotal;
                                 <?php endif; ?>
                                 <br><span style="font-size:11px;"><?= Html::encode((string)($event['ua'] ?? '')) ?></span>
                             <?php endif; ?>
+                            <?= $this->render('_not_found', ['details' => $event['not_found'] ?? null]) ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
