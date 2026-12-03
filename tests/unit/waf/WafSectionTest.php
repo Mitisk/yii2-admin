@@ -160,7 +160,7 @@ final class WafSectionTest extends TestCase
         self::assertSame(90, $saved['notFoundWindow']);
         self::assertSame($saved, WafBridge::storedSettings());
 
-        $firewall = new \Mitisk\Waf\Firewall(WafBridge::config());
+        $firewall = new \Mitisk\Waf\Firewall(WafBridge::config(), new \Mitisk\Waf\Storage($this->storageDir));
         foreach (['/missing-1', '/missing-2', '/missing-3'] as $path) {
             $firewall->recordNotFound(['REMOTE_ADDR' => '203.0.113.9', 'REQUEST_URI' => $path]);
         }
