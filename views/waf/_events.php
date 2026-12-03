@@ -25,10 +25,12 @@ $skipNotes = ['cross-site' => 'Запрос со стороннего сайта
             <span>IP, путь или примечание</span>
             <?= Html::textInput('eventQuery', $eventFilter['eventQuery'], ['placeholder' => 'Например, /wp-login', 'maxlength' => 300]) ?>
         </label>
-        <label class="waf-field">
-            <span>Тип события</span>
-            <?= Html::dropDownList('eventAction', $eventFilter['eventAction'], $actions, ['prompt' => 'Все события']) ?>
-        </label>
+        <div class="waf-field">
+            <label for="waf-event-action">Тип события</label>
+            <?= Html::dropDownList('eventAction', $eventFilter['eventAction'], $actions, [
+                'id' => 'waf-event-action', 'class' => 'tom-select', 'prompt' => 'Все события',
+            ]) ?>
+        </div>
         <div class="waf-button-group">
             <button type="submit" class="waf-button waf-button--primary"><i class="fas fa-search" aria-hidden="true"></i> Найти</button>
             <?php if ($filtered) : ?>
@@ -48,7 +50,13 @@ $skipNotes = ['cross-site' => 'Запрос со стороннего сайта
     </div>
 <?php else : ?>
     <div class="waf-surface waf-table-wrap">
-        <table class="waf-table" role="table" aria-label="Срабатывания защиты">
+        <table class="waf-table waf-table--events" role="table" aria-label="Срабатывания защиты">
+            <colgroup>
+                <col class="waf-col-event">
+                <col class="waf-col-address">
+                <col>
+                <col class="waf-col-time">
+            </colgroup>
             <thead role="rowgroup">
                 <tr role="row">
                     <th scope="col" role="columnheader">Событие</th>
@@ -62,32 +70,34 @@ $skipNotes = ['cross-site' => 'Запрос со стороннего сайта
                 $action = (string)($event['action'] ?? '');
                 [$label, $tone] = $eventActions[$action] ?? [$action ?: 'Событие', 'neutral'];
                 $note = (string)($event['note'] ?? '');
+                $uri = (string)($event['uri'] ?? '');
+                $hasRequest = $uri !== '' || !empty($event['not_found']) || !empty($event['pattern']) || !empty($event['ua']);
+                $time = (int)($event['time'] ?? 0);
                 ?>
                 <tr role="row">
-                    <td role="cell" data-label="Событие">
-                        <div>
-                            <span class="waf-chip waf-chip--<?= $tone ?>"><?= Html::encode($label) ?></span>
-                            <?php if ($note !== '') : ?><small class="waf-row-meta"><?= Html::encode($skipNotes[$note] ?? $note) ?></small><?php endif; ?>
-                        </div>
+                    <td role="cell" class="waf-cell-kind">
+                        <span class="waf-chip waf-chip--<?= $tone ?>"><?= Html::encode($label) ?></span>
+                        <?php if (($event['reason'] ?? '') === 'not_found') : ?>
+                            <small class="waf-row-meta">Повторные 404</small>
+                        <?php endif; ?>
+                        <?php if ($note !== '') : ?><small class="waf-row-meta"><?= Html::encode($skipNotes[$note] ?? $note) ?></small><?php endif; ?>
                     </td>
-                    <td role="cell" data-label="IP-адрес"><strong><?= Html::encode((string)($event['ip'] ?? '—')) ?></strong></td>
-                    <td role="cell" data-label="Запрос">
-                        <div>
-                            <?php if (!empty($event['uri'])) : ?>
-                                <code class="waf-code-line"><?= Html::encode((string)$event['uri']) ?></code>
-                                <?php if (!empty($event['pattern'])) : ?>
-                                    <small class="waf-row-meta">Шаблон: <code><?= Html::encode((string)$event['pattern']) ?></code></small>
-                                <?php elseif (($event['reason'] ?? '') === 'not_found') : ?>
-                                    <small class="waf-row-meta">Повторные 404</small>
-                                <?php endif; ?>
+                    <td role="cell" class="waf-cell-identity"><strong class="waf-address"><?= Html::encode((string)($event['ip'] ?? '—')) ?></strong></td>
+                    <td role="cell" class="waf-cell-request<?= $hasRequest ? '' : ' waf-cell-empty' ?>">
+                        <div class="waf-entry">
+                            <?php if ($hasRequest) : ?>
+                                <?php if ($uri !== '') : ?><code class="waf-request-path"><?= Html::encode($uri) ?></code><?php endif; ?>
+                                <?= $this->render('_request_details', [
+                                    'details' => $event['not_found'] ?? null,
+                                    'userAgent' => (string)($event['ua'] ?? ''),
+                                    'pattern' => (string)($event['pattern'] ?? ''),
+                                ]) ?>
                             <?php else : ?>
-                                <span class="waf-muted">—</span>
+                                <span class="waf-muted" aria-label="Запрос отсутствует">—</span>
                             <?php endif; ?>
-                            <?= $this->render('_not_found', ['details' => $event['not_found'] ?? null]) ?>
-                            <?php if (!empty($event['ua'])) : ?><small class="waf-row-meta"><?= Html::encode((string)$event['ua']) ?></small><?php endif; ?>
                         </div>
                     </td>
-                    <td role="cell" data-label="Время"><?= date('d.m.Y H:i', (int)($event['time'] ?? 0)) ?></td>
+                    <td role="cell" class="waf-cell-time"><time datetime="<?= date(DATE_ATOM, $time) ?>"><?= date('d.m.Y H:i', $time) ?></time></td>
                 </tr>
             <?php endforeach; ?>
             </tbody>

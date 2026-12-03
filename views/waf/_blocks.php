@@ -32,10 +32,12 @@ $when = static fn (int $time): string => date('d.m.Y H:i', $time);
             <span>IP или сеть</span>
             <?= Html::textInput('blockIp', $blockFilter['blockIp'], ['placeholder' => '203.0.113.5', 'maxlength' => 64]) ?>
         </label>
-        <label class="waf-field">
-            <span>Причина</span>
-            <?= Html::dropDownList('blockReason', $blockFilter['blockReason'], $blockReasons, ['prompt' => 'Все причины']) ?>
-        </label>
+        <div class="waf-field">
+            <label for="waf-block-reason">Причина</label>
+            <?= Html::dropDownList('blockReason', $blockFilter['blockReason'], $blockReasons, [
+                'id' => 'waf-block-reason', 'class' => 'tom-select', 'prompt' => 'Все причины',
+            ]) ?>
+        </div>
         <div class="waf-button-group">
             <button type="submit" class="waf-button waf-button--primary"><i class="fas fa-search" aria-hidden="true"></i> Найти</button>
             <?php if ($blockFilterActive) : ?>
@@ -93,13 +95,19 @@ $when = static fn (int $time): string => date('d.m.Y H:i', $time);
     </div>
 <?php else : ?>
     <div class="waf-surface waf-table-wrap">
-        <table class="waf-table" role="table" aria-label="Заблокированные адреса">
+        <table class="waf-table waf-table--blocks" role="table" aria-label="Заблокированные адреса">
+            <colgroup>
+                <col class="waf-col-address">
+                <col>
+                <col class="waf-col-expiry">
+                <col class="waf-col-actions">
+            </colgroup>
             <thead role="rowgroup">
                 <tr role="row">
                     <th scope="col" role="columnheader">Адрес</th>
                     <th scope="col" role="columnheader">Причина</th>
-                    <th scope="col" role="columnheader">Срок</th>
-                    <th scope="col" role="columnheader">Действия</th>
+                    <th scope="col" role="columnheader">Действует до</th>
+                    <th scope="col" role="columnheader" class="waf-table-actions-heading">Действия</th>
                 </tr>
             </thead>
             <tbody role="rowgroup">
@@ -108,38 +116,45 @@ $when = static fn (int $time): string => date('d.m.Y H:i', $time);
                 $ip = (string)($block['ip'] ?? $key);
                 $reason = $block['reason'] ?? '';
                 $until = (int)($block['until'] ?? 0);
+                $started = (int)($block['at'] ?? 0);
                 $tone = $reason === 'not_found' ? 'notice' : ($reason === 'pattern' ? 'danger' : 'neutral');
                 ?>
                 <tr role="row">
-                    <td role="cell" data-label="Адрес">
-                        <div><strong><?= Html::encode($ip) ?></strong>
-                            <?php if ($key !== $ip) : ?><small class="waf-row-meta">Сеть <?= Html::encode($key) ?></small><?php endif; ?>
-                        </div>
+                    <td role="cell" class="waf-cell-identity">
+                        <strong class="waf-address"><?= Html::encode($ip) ?></strong>
+                        <?php if ($key !== $ip) : ?><small class="waf-row-meta">Сеть <code><?= Html::encode($key) ?></code></small><?php endif; ?>
                     </td>
-                    <td role="cell" data-label="Причина">
-                        <div>
+                    <td role="cell" class="waf-cell-request">
+                        <div class="waf-entry">
                             <span class="waf-chip waf-chip--<?= $tone ?>"><?= Html::encode($blockReasons[$reason] ?? 'Блокировка') ?></span>
-                            <?php if (!empty($block['note'])) : ?><span class="waf-row-meta"><?= Html::encode((string)$block['note']) ?></span><?php endif; ?>
-                            <?php if (!empty($block['uri'])) : ?><code class="waf-code-line"><?= Html::encode((string)$block['uri']) ?></code><?php endif; ?>
-                            <?= $this->render('_not_found', ['details' => $block['not_found'] ?? null]) ?>
-                            <?php if (!empty($block['ua'])) : ?><small class="waf-row-meta"><?= Html::encode((string)$block['ua']) ?></small><?php endif; ?>
+                            <?php if (!empty($block['note'])) : ?><span><?= Html::encode((string)$block['note']) ?></span><?php endif; ?>
+                            <?php if (!empty($block['uri'])) : ?><code class="waf-request-path"><?= Html::encode((string)$block['uri']) ?></code><?php endif; ?>
+                            <?= $this->render('_request_details', [
+                                'details' => $block['not_found'] ?? null,
+                                'userAgent' => (string)($block['ua'] ?? ''),
+                                'pattern' => (string)($block['pattern'] ?? ''),
+                            ]) ?>
                         </div>
                     </td>
-                    <td role="cell" data-label="Срок">
-                        <div>
-                            <?= $until === 0 ? 'Бессрочно' : 'До ' . $when($until) ?>
-                            <small class="waf-row-meta">С <?= $when((int)$block['at']) ?></small>
-                        </div>
+                    <td role="cell" class="waf-cell-time">
+                        <?php if ($until === 0) : ?>
+                            <span class="waf-chip waf-chip--neutral">Бессрочно</span>
+                        <?php else : ?>
+                            <time datetime="<?= date(DATE_ATOM, $until) ?>"><?= $when($until) ?></time>
+                        <?php endif; ?>
+                        <?php if ($started > 0) : ?>
+                            <small class="waf-row-meta">С <time datetime="<?= date(DATE_ATOM, $started) ?>"><?= $when($started) ?></time></small>
+                        <?php endif; ?>
                     </td>
-                    <td role="cell" data-label="Действия">
+                    <td role="cell" class="waf-cell-actions">
                         <div class="waf-row-actions">
                             <?= Html::beginForm(['unblock'] + $returnQuery, 'post') ?>
                                 <?= Html::hiddenInput('key', $key) ?>
-                                <button type="submit" class="waf-button waf-button--small">Разблокировать</button>
+                                <button type="submit" class="waf-button waf-button--small"><i class="fas fa-unlock" aria-hidden="true"></i> Разблокировать</button>
                             <?= Html::endForm() ?>
                             <?= Html::beginForm(['allow-ip'] + $returnQuery, 'post') ?>
                                 <?= Html::hiddenInput('ip', $ip) ?>
-                                <button type="submit" class="waf-button waf-button--small" title="Разблокировать и добавить IP в белый список">В белый список</button>
+                                <button type="submit" class="waf-button waf-button--small waf-button--quiet" title="Разблокировать и добавить IP в белый список">В белый список</button>
                             <?= Html::endForm() ?>
                         </div>
                     </td>

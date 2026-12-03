@@ -199,7 +199,7 @@ final class WafSectionTest extends TestCase
         $html = (string) $this->runAction('admin/waf/index', [], [
             'tab' => 'events', 'eventQuery' => '/missing', 'eventAction' => 'observe',
         ]);
-        self::assertStringContainsString('<code class="waf-code-line">/missing/observed/example</code>', $html);
+        self::assertStringContainsString('<code class="waf-request-path">/missing/observed/example</code>', $html);
         self::assertStringNotContainsString('/missing/blocked/example', $html);
         self::assertMatchesRegularExpression('/data-waf-pane="events"[^>]+(?<!hidden)>/', $html);
         self::assertMatchesRegularExpression('/data-waf-pane="blocks"[^>]+hidden>/', $html);
