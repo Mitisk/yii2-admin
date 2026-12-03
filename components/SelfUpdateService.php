@@ -88,29 +88,39 @@ class SelfUpdateService extends Component
     public function findPhp(): ?string
     {
         $fromSettings = (string)Yii::$app->settings->get('GENERAL', 'php_path', '');
-        if ($fromSettings !== '' && is_executable($fromSettings)) {
+        if ($this->isPhpCliExecutable($fromSettings)) {
             return $fromSettings;
         }
 
         $candidates = [];
-        if (PHP_BINARY && !str_contains(basename(PHP_BINARY), 'fpm')) {
+        if (PHP_BINARY && in_array(PHP_SAPI, ['cli', 'cli-server'], true)) {
             $candidates[] = PHP_BINARY;
         }
-        $candidates[] = PHP_BINDIR . '/php';
-        $candidates[] = PHP_BINDIR . '/php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
-        foreach ($this->getPathDirs() as $dir) {
-            $candidates[] = $dir . '/php';
-            $candidates[] = $dir . '/php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
+        $names = PHP_OS_FAMILY === 'Windows' ? ['php.exe'] : ['php', 'php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION];
+        $dirs = array_merge(
+            PHP_BINARY ? [dirname(PHP_BINARY)] : [],
+            [PHP_BINDIR],
+            $this->getPathDirs(),
+            ['/usr/local/bin', '/usr/bin'],
+        );
+        foreach (array_unique($dirs) as $dir) {
+            foreach ($names as $name) {
+                $candidates[] = $dir . '/' . $name;
+            }
         }
-        $candidates[] = '/usr/local/bin/php';
-        $candidates[] = '/usr/bin/php';
 
         foreach (array_unique($candidates) as $path) {
-            if (is_executable($path)) {
+            if ($this->isPhpCliExecutable($path)) {
                 return $path;
             }
         }
         return null;
+    }
+
+    private function isPhpCliExecutable(string $path): bool
+    {
+        return is_file($path) && is_executable($path)
+            && !preg_match('/^php(?:[\d.]+)?[-_]?(?:cgi|fpm|dbg)/i', basename($path));
     }
 
     /**
@@ -226,13 +236,24 @@ class SelfUpdateService extends Component
     /** @return string[] Пакеты, которые Composer обновляет вместе с админкой. */
     public function getUpdatePackages(): array
     {
+        return array_key_exists(self::WAF_PACKAGE, $this->getInstalledVersions())
+            ? [self::PACKAGE, self::WAF_PACKAGE]
+            : [self::PACKAGE];
+    }
+
+    /** @return array<string, string|null> Версии установленных пакетов из метаданных Composer. */
+    public function getInstalledVersions(): array
+    {
         $metadata = $this->getInstalledMetadata();
         $installed = $metadata['packages'] ?? $metadata;
-        if (is_array($installed) && in_array(self::WAF_PACKAGE, array_column($installed, 'name'), true)) {
-            return [self::PACKAGE, self::WAF_PACKAGE];
+        $versions = [];
+        foreach (is_array($installed) ? $installed : [] as $package) {
+            if (is_array($package) && is_string($package['name'] ?? null)) {
+                $versions[$package['name']] = is_string($package['version'] ?? null) ? $package['version'] : null;
+            }
         }
 
-        return [self::PACKAGE];
+        return $versions;
     }
 
     /**
@@ -721,9 +742,7 @@ class SelfUpdateService extends Component
         if ($code !== 0) {
             $this->updateState(['message' => 'composer update завершился с кодом ' . $code . '.']);
         } elseif ($preview) {
-            $metadata = $this->getInstalledMetadata();
-            $installed = $metadata['packages'] ?? $metadata;
-            $versions = is_array($installed) ? array_column($installed, 'version', 'name') : [];
+            $versions = $this->getInstalledVersions();
             $out('');
             $out('План обновления пакетов:');
             foreach ($packages as $package) {

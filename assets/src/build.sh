@@ -27,6 +27,8 @@ npx --yes esbuild src/admin/log.js  --minify --target=es2017 --legal-comments=no
 npx --yes esbuild src/admin/log.css --minify --outfile=css/log.min.css
 npx --yes esbuild src/admin/waf.js --minify --target=es2017 --legal-comments=none --outfile=js/waf.min.js
 npx --yes esbuild src/admin/waf.css --minify --outfile=css/waf.min.css
+npx --yes esbuild src/admin/update.js --minify --target=es2017 --legal-comments=none --outfile=js/update.min.js
+npx --yes esbuild src/admin/update.css --minify --outfile=css/update.min.css
 # Редактор шаблона письма (EmailTemplateAsset)
 npx --yes esbuild src/admin/email-template.js  --minify --target=es2017 --legal-comments=none --outfile=js/email-template.min.js
 npx --yes esbuild src/admin/email-template.css --minify --outfile=css/email-template.min.css

@@ -153,6 +153,8 @@ php yii migrate --migrationPath=@vendor/mitisk/yii2-admin/migrations --interacti
   `composer update --dry-run` с версиями пакетов. Если Composer прошёл, а постобработка
   завершилась ошибкой, «Повторить миграции и завершение» (`--mode=retry-finish`) запускает
   только `admin/update/finish`.
+- На экране видны версии установленных пакетов, ошибки окружения и журнал текущей операции.
+  Ручные команды можно скопировать из блока «Команды для сервера».
 - Команда делает: `composer update mitisk/yii2-admin --with-dependencies
   --optimize-autoloader` (+ `--no-dev`, если vendor установлен без dev), затем в
   **новом процессе** `admin/update/finish`: миграции модуля, очистка кэша,

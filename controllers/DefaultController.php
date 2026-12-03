@@ -267,6 +267,7 @@ class DefaultController extends BaseController
 
         return $this->render('update', [
             'packages' => $service->getUpdatePackages(),
+            'packageVersions' => $service->getInstalledVersions(),
             'currentVersion' => Module::VERSION,
             'latestVersion' => $latest,
             'hasNewVersion' => $latest && version_compare($latest, Module::VERSION, '>'),

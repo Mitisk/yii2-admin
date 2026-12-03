@@ -1,247 +1,231 @@
 <?php
-/**
- * Страница самообновления модуля.
- *
- * @var yii\web\View                                   $this
- * @var string[]                                       $packages
- * @var string                                         $currentVersion
- * @var string|null                                    $latestVersion
- * @var bool                                           $hasNewVersion
- * @var string|null                                    $constraint
- * @var bool|null                                      $constraintAllows
- * @var array                                          $checks
- * @var bool                                           $canRun
- * @var bool                                           $canPreview
- * @var bool                                           $canRetryFinish
- * @var array                                          $state
- * @var string                                         $log
- * @var string                                         $yiiScript
- * @var string                                         $phpPath
- */
 
+use Mitisk\Yii2Admin\assets\UpdateAsset;
 use Mitisk\Yii2Admin\components\SelfUpdateService;
 use yii\helpers\Html;
+use yii\helpers\Json;
 use yii\helpers\Url;
 
+/** @var yii\web\View $this */
+/** @var string[] $packages */
+/** @var array<string, string|null> $packageVersions */
+/** @var string $currentVersion */
+/** @var string|null $latestVersion */
+/** @var bool $hasNewVersion */
+/** @var string|null $constraint */
+/** @var bool|null $constraintAllows */
+/** @var array<int, array{key: string, ok: bool, label: string, hint: string}> $checks */
+/** @var bool $canRun */
+/** @var bool $canPreview */
+/** @var bool $canRetryFinish */
+/** @var array<string, mixed> $state */
+/** @var string $log */
+/** @var string $yiiScript */
+/** @var string $phpPath */
+
+UpdateAsset::register($this);
 $this->title = 'Обновление админки';
 $this->params['breadcrumbs'][] = $this->title;
 
-$isRunning = in_array($state['status'], [SelfUpdateService::STATUS_STARTING, SelfUpdateService::STATUS_RUNNING], true);
-$manualCmd = $phpPath . ' ' . $yiiScript . ' admin/update';
-$cronLine = '0 4 * * * ' . $manualCmd . ' >> ' . dirname($yiiScript) . '/runtime/admin-update.log 2>&1';
+$states = [
+    SelfUpdateService::STATUS_IDLE => ['Ожидание запуска', 'neutral', ''],
+    SelfUpdateService::STATUS_STARTING => ['Запуск', 'active', 'Подключаюсь к фоновому процессу.'],
+    SelfUpdateService::STATUS_RUNNING => ['Выполняется', 'active', 'Ход операции виден в журнале.'],
+    SelfUpdateService::STATUS_FINISHED => ['Завершено', 'success', 'Операция завершена.'],
+    SelfUpdateService::STATUS_FAILED => ['Ошибка', 'danger', 'Подробности в журнале операции.'],
+];
+$modes = [
+    SelfUpdateService::MODE_UPDATE => 'Обновление пакетов',
+    SelfUpdateService::MODE_PREVIEW => 'Проверка обновления',
+    SelfUpdateService::MODE_RETRY_FINISH => 'Повтор завершения',
+];
+[$statusLabel, $statusTone, $defaultMessage] = $states[$state['status']] ?? $states[SelfUpdateService::STATUS_IDLE];
+$isRunning = $statusTone === 'active';
+$pending = (bool)$state['finish_pending'];
+$showLog = $log !== '';
+$windows = PHP_OS_FAMILY === 'Windows';
+$shellWord = $windows
+    ? static fn (string $word): string => "'" . str_replace("'", "''", $word) . "'"
+    : static fn (string $word): string => escapeshellarg($word);
+$yiiCommand = ($windows ? '& ' : '') . $shellWord($phpPath) . ' ' . $shellWord($yiiScript);
+$manualCmd = $yiiCommand . ' admin/update';
+$commands = [
+    ['Проверить обновление', $manualCmd . ' --mode=preview', false],
+    ['Обновить пакеты', $manualCmd, false],
+    ['Проверить окружение', $yiiCommand . ' admin/update/check', false],
+    ['Повторить миграции и завершение', $manualCmd . ' --mode=retry-finish', true],
+];
+$stateForClient = array_intersect_key($state, array_fill_keys(['status', 'message', 'mode', 'finish_pending', 'started_at', 'finished_at', 'exit_code'], true));
+$versionTone = $hasNewVersion ? 'active' : ($latestVersion ? 'success' : 'neutral');
+$versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($latestVersion ? 'Версия актуальна' : 'Версия на GitHub недоступна');
 ?>
 
-<div class="wg-box mb-20">
-    <div class="flex items-center justify-between gap20 flex-wrap">
-        <div>
-            <div class="body-text" style="color:#64748b;">Установлено</div>
-            <h4>v<?= Html::encode($currentVersion) ?></h4>
-        </div>
-        <div>
-            <div class="body-text" style="color:#64748b;">Последний релиз на GitHub</div>
-            <h4><?= $latestVersion ? 'v' . Html::encode($latestVersion) : 'нет данных' ?></h4>
-        </div>
-        <div>
-            <div class="body-text" style="color:#64748b;">Ограничение в composer.json</div>
-            <h4><code><?= Html::encode($constraint ?? '—') ?></code></h4>
-        </div>
-        <div>
-            <?php if ($hasNewVersion) : ?>
-                <span class="block-pending">Доступно обновление</span>
-            <?php elseif ($latestVersion) : ?>
-                <span class="block-available">Установлена последняя версия</span>
-            <?php else : ?>
-                <span class="block-not-available">GitHub недоступен</span>
-            <?php endif; ?>
-        </div>
-    </div>
-
-    <?php if ($constraintAllows === false) : ?>
-        <div class="block-warning w-full mt-20">
-            <i class="icon-alert-octagon"></i>
-            <div class="body-title-2">
-                Релиз v<?= Html::encode($latestVersion) ?> не попадает в ограничение
-                <code><?= Html::encode($constraint) ?></code>. Composer обновит пакет только в его пределах.
-                Для перехода на новую мажорную версию измените ограничение в composer.json.
-            </div>
-        </div>
-    <?php endif; ?>
-</div>
-
-<div class="wg-box mb-20">
-    <h4 class="mb-16">Проверка окружения</h4>
-    <ul class="flex flex-column gap10">
-        <?php foreach ($checks as $check) : ?>
-            <li class="flex items-center gap10">
-                <?php if ($check['ok']) : ?>
-                    <span class="block-available" style="min-width:60px;text-align:center;">ok</span>
-                <?php else : ?>
-                    <span class="block-not-available" style="min-width:60px;text-align:center;">нет</span>
-                <?php endif; ?>
+<noscript><style>#preload { display: none !important; }</style></noscript>
+<?= Html::beginTag('div', [
+    'class' => 'admin-update',
+    'data-update' => true,
+    'data-start-url' => Url::to(['update-start']),
+    'data-status-url' => Url::to(['update-status']),
+    'data-state' => Json::encode($stateForClient),
+    'data-states' => Json::encode($states),
+    'data-modes' => Json::encode($modes),
+    'data-time-zone' => Yii::$app->timeZone,
+]) ?>
+    <section class="upd-release upd-surface" aria-label="Версии админки">
+        <div class="upd-release-main">
+            <span class="upd-release-icon" aria-hidden="true"><i class="fas fa-cloud-download-alt"></i></span>
+            <div class="upd-versions">
                 <div>
-                    <div class="body-text"><?= Html::encode($check['label']) ?></div>
-                    <?php if (!$check['ok']) : ?>
-                        <div class="body-text" style="color:#dc2626;font-size:13px;"><?= Html::encode($check['hint']) ?></div>
-                    <?php endif; ?>
+                    <div class="upd-caption">Установленная версия</div>
+                    <strong>v<?= Html::encode($currentVersion) ?></strong>
                 </div>
-            </li>
-        <?php endforeach; ?>
-    </ul>
-
-    <p class="body-text mt-20 mb-10">Пакеты для обновления: <code><?= Html::encode(implode(', ', $packages)) ?></code></p>
-    <?= Html::a('Настроить пути к PHP и Composer', ['/admin/settings/index', 'tab' => 'GENERAL', '#' => 'update-paths']) ?>
-
-    <div class="flex items-center gap10 mt-20 flex-wrap">
-        <button type="button" class="tf-button w208" data-update-mode="update" data-available="<?= (int)$canRun ?>"
-                <?= ($canRun && !$isRunning) ? '' : 'disabled' ?>>
-            <i class="icon-arrow-up-circle"></i>
-            Обновить сейчас
-        </button>
-        <button type="button" class="tf-button style-2" data-update-mode="preview" data-available="<?= (int)$canPreview ?>"
-                <?= ($canPreview && !$isRunning) ? '' : 'disabled' ?>>Проверить обновление</button>
-        <button type="button" class="tf-button style-2" data-update-mode="retry-finish" data-available="<?= (int)$canRetryFinish ?>"
-                <?= ($canRetryFinish && !$isRunning && $state['finish_pending']) ? '' : 'disabled' ?>
-                <?= $state['finish_pending'] ? '' : 'style="display:none"' ?>>Повторить миграции и завершение</button>
-        <a href="<?= Url::to(['update']) ?>" class="tf-button style-2"><i class="icon-refresh-ccw"></i></a>
-        <span class="body-text" id="update-status-text" style="color:#64748b;">
-            <?= Html::encode($state['message'] ?? '') ?>
-        </span>
-    </div>
-
-    <?php if (!$canRun) : ?>
-        <div class="block-warning type-main w-full mt-20">
-            <i class="icon-alert-octagon"></i>
-            <div class="body-title-2">
-                Запуск из админки недоступен. Выполните обновление вручную на сервере или добавьте задачу в cron (см. ниже).
+                <i class="fas fa-arrow-right upd-version-arrow" aria-hidden="true"></i>
+                <div>
+                    <div class="upd-caption">Последний релиз на GitHub</div>
+                    <strong><?= $latestVersion ? 'v' . Html::encode($latestVersion) : '—' ?></strong>
+                </div>
             </div>
         </div>
-    <?php endif; ?>
-</div>
+        <span class="upd-pill" data-tone="<?= $versionTone ?>"><?= Html::encode($versionLabel) ?></span>
+        <?php if ($constraintAllows === false) : ?>
+            <p class="upd-release-note">
+                <i class="fas fa-exclamation-circle" aria-hidden="true"></i>
+                Для релиза v<?= Html::encode($latestVersion) ?> нужно изменить ограничение
+                <code><?= Html::encode($constraint) ?></code> в <code>composer.json</code>.
+            </p>
+        <?php endif; ?>
+    </section>
 
-<div class="wg-box mb-20" id="update-log-box" <?= ($log === '' && !$isRunning) ? 'style="display:none;"' : '' ?>>
-    <div class="flex items-center justify-between">
-        <h4>Лог обновления</h4>
-        <span class="body-text" style="color:#64748b;" id="update-log-meta">
-            <?php if (!empty($state['started_at'])) : ?>
-                начато <?= date('d.m.Y H:i:s', (int)$state['started_at']) ?>
-            <?php endif; ?>
-        </span>
-    </div>
-    <pre id="update-log" style="margin-top:12px;max-height:480px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:16px;border-radius:12px;font-size:12px;line-height:1.5;white-space:pre-wrap;"><?= Html::encode($log) ?></pre>
-</div>
+    <div class="upd-grid">
+        <div class="upd-main">
+            <section class="upd-card upd-surface">
+                <h2>Запуск обновления</h2>
+                <?php if ($windows) : ?>
+                    <p class="upd-muted">На Windows обновление и проверка плана запускаются из PowerShell.</p>
+                <?php elseif (!$canRun) : ?>
+                    <p class="upd-muted">Проверьте окружение для фонового обновления или выполните команду на сервере.</p>
+                <?php else : ?>
+                    <p class="upd-muted">Предпросмотр покажет версии пакетов, которые выберет Composer.</p>
+                <?php endif; ?>
+                <div class="upd-actions">
+                    <?= Html::button('<i class="fas fa-arrow-up" aria-hidden="true"></i> Обновить сейчас', [
+                        'class' => 'upd-button' . ($canRun ? ' upd-button--primary' : ''),
+                        'data-update-mode' => SelfUpdateService::MODE_UPDATE,
+                        'data-available' => (int)$canRun,
+                        'disabled' => !$canRun || $isRunning,
+                    ]) ?>
+                    <?= Html::button('<i class="fas fa-search" aria-hidden="true"></i> Проверить обновление', [
+                        'class' => 'upd-button' . ($canPreview && !$canRun ? ' upd-button--primary' : ''),
+                        'data-update-mode' => SelfUpdateService::MODE_PREVIEW,
+                        'data-available' => (int)$canPreview,
+                        'disabled' => !$canPreview || $isRunning,
+                    ]) ?>
+                    <?= Html::button('Повторить миграции и завершение', [
+                        'class' => 'upd-button',
+                        'data-update-mode' => SelfUpdateService::MODE_RETRY_FINISH,
+                        'data-available' => (int)$canRetryFinish,
+                        'hidden' => !$pending,
+                        'disabled' => !$pending || !$canRetryFinish || $isRunning,
+                    ]) ?>
+                    <a class="upd-button<?= !$canRun && !$canPreview ? ' upd-button--primary' : '' ?>" href="#update-cli" data-update-cli>
+                        <i class="fas fa-terminal" aria-hidden="true"></i> Команды
+                    </a>
+                </div>
 
-<div class="wg-box mb-20">
-    <h4 class="mb-16">Ручной запуск и cron</h4>
-    <p class="body-text mb-10">Команда обновляет указанные выше пакеты, применяет миграции, очищает кэш и записывает версию админки.</p>
-    <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($manualCmd) ?></pre>
-    <p class="body-text mb-10">План Composer с текущими и целевыми версиями:</p>
-    <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($manualCmd . ' --mode=preview') ?></pre>
-    <?php if ($state['finish_pending']) : ?>
-        <p class="body-text mb-10">Повторить постобработку после успешного Composer:</p>
-        <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($manualCmd . ' --mode=retry-finish') ?></pre>
-    <?php endif; ?>
+                <div class="upd-operation" role="status" aria-live="polite">
+                    <span class="upd-pill" data-tone="<?= $statusTone ?>" data-update-operation><?= Html::encode($statusLabel) ?></span>
+                    <span data-update-message><?= Html::encode($state['message'] ?: $defaultMessage) ?></span>
+                </div>
+            </section>
 
-    <p class="body-text mb-10">Чтобы обновляться автоматически (например, каждую ночь в 4:00), добавьте в crontab пользователя-владельца файлов проекта:</p>
-    <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($cronLine) ?></pre>
-
-    <p class="body-text mb-10">Проверить, что видит команда (composer, PHP, права), без запуска обновления:</p>
-    <pre style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($phpPath . ' ' . $yiiScript . ' admin/update/check') ?></pre>
-
-    <div class="block-warning type-main w-full mt-20">
-        <i class="icon-alert-octagon"></i>
-        <div class="body-title-2">
-            Для команды в консольном конфиге должны быть подключены модуль <code>admin</code> (в <code>bootstrap</code> и <code>modules</code>)
-            и компоненты <code>settings</code>, <code>cache</code>, <code>authManager</code>, <code>db</code>.
+            <section class="upd-card upd-surface" id="update-log-box" aria-labelledby="update-log-title">
+                <div class="upd-heading">
+                    <h2 id="update-log-title"><i class="fas fa-stream" aria-hidden="true"></i>
+                        <span data-update-log-title><?= $state['status'] === SelfUpdateService::STATUS_IDLE
+                            ? 'Журнал операции'
+                            : Html::encode($modes[$state['mode']] ?? 'Журнал операции') ?></span>
+                    </h2>
+                    <div class="upd-actions">
+                        <button class="upd-button upd-button--small" type="button" data-update-log-end hidden>К концу</button>
+                        <button class="upd-button upd-button--small" type="button" data-update-copy="update-log" data-update-log-copy <?= $showLog ? '' : 'hidden' ?>>
+                            <i class="far fa-copy" aria-hidden="true"></i><span>Копировать</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="upd-log-meta">
+                    <?php foreach (['started_at' => 'Начало', 'finished_at' => 'Завершение'] as $key => $label) :
+                        $timestamp = (int)($state[$key] ?? 0); ?>
+                        <span data-update-time="<?= $key ?>" <?= $timestamp ? '' : 'hidden' ?>><?= $label ?>
+                            <time<?= $timestamp ? ' datetime="' . date(DATE_ATOM, $timestamp) . '"' : '' ?>><?= $timestamp ? date('d.m.Y H:i:s', $timestamp) : '' ?></time>
+                        </span>
+                    <?php endforeach; ?>
+                    <span data-update-exit <?= $state['exit_code'] === null ? 'hidden' : '' ?>>
+                        Код завершения <strong><?= $state['exit_code'] === null ? '' : (int)$state['exit_code'] ?></strong>
+                    </span>
+                </div>
+                <pre id="update-log" class="upd-log" tabindex="0" aria-label="Вывод операции" <?= $showLog ? '' : 'hidden' ?>><?= Html::encode($log) ?></pre>
+                <div class="upd-empty" data-update-log-empty aria-live="polite" <?= $showLog ? 'hidden' : '' ?>>
+                    <i class="fas fa-terminal" aria-hidden="true"></i>
+                    <?php $emptyMessage = $canPreview ? 'Здесь появится вывод запуска из админки.' : 'Вывод ручного запуска доступен в терминале.'; ?>
+                    <span data-default-text="<?= Html::encode($emptyMessage) ?>"><?= $isRunning ? 'Ожидаем вывод процесса…' : $emptyMessage ?></span>
+                </div>
+            </section>
         </div>
+
+        <aside class="upd-side">
+            <section class="upd-card upd-surface">
+                <h2><i class="fas fa-cubes" aria-hidden="true"></i> Пакеты Composer</h2>
+                <ul class="upd-packages">
+                    <?php foreach ($packages as $package) : ?>
+                        <li>
+                            <code><?= Html::encode($package) ?></code>
+                            <?php if (!empty($packageVersions[$package])) : ?>
+                                <span class="upd-pill" data-tone="neutral"><?= Html::encode($packageVersions[$package]) ?></span>
+                            <?php endif; ?>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+                <?php if ($constraint !== null) : ?>
+                    <p class="upd-muted upd-constraint">Ограничение админки <code><?= Html::encode($constraint) ?></code></p>
+                <?php endif; ?>
+            </section>
+            <?= $this->render('_update_environment', ['checks' => $checks, 'windows' => $windows]) ?>
+        </aside>
+        <details class="upd-card upd-surface upd-cli" id="update-cli" <?= !$canRun && !$canPreview ? 'open' : '' ?>>
+            <summary><i class="fas fa-terminal" aria-hidden="true"></i> Команды для сервера
+                <?php if ($windows) : ?><span class="upd-pill" data-tone="neutral">PowerShell</span><?php endif; ?>
+            </summary>
+            <div class="upd-cli-body">
+                <div class="upd-command-list">
+                    <?php foreach ($commands as $index => [$label, $command, $retryOnly]) : ?>
+                        <div class="upd-command" <?= $retryOnly ? 'data-update-retry-command' : '' ?> <?= $retryOnly && !$pending ? 'hidden' : '' ?>>
+                            <div class="upd-command-heading">
+                                <strong><?= $label ?></strong>
+                                <button type="button" class="upd-button upd-button--small" data-update-copy="update-cmd-<?= $index ?>">
+                                    <i class="far fa-copy" aria-hidden="true"></i><span>Копировать</span>
+                                </button>
+                            </div>
+                            <pre class="upd-command-code" id="update-cmd-<?= $index ?>"><?= Html::encode($command) ?></pre>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+                <?php if (!$windows) : ?>
+                    <details class="upd-cron">
+                        <summary>Автообновление по cron</summary>
+                        <div class="upd-command">
+                            <div class="upd-command-heading">
+                                <strong>Каждый день в 04:00</strong>
+                                <button type="button" class="upd-button upd-button--small" data-update-copy="update-cmd-cron">
+                                    <i class="far fa-copy" aria-hidden="true"></i><span>Копировать</span>
+                                </button>
+                            </div>
+                            <pre class="upd-command-code" id="update-cmd-cron"><?= Html::encode(
+                                '0 4 * * * ' . $manualCmd . ' >> ' . $shellWord(dirname($yiiScript) . '/runtime/admin-update.log') . ' 2>&1'
+                            ) ?></pre>
+                        </div>
+                    </details>
+                <?php endif; ?>
+            </div>
+        </details>
     </div>
-</div>
-
-<?php
-$startUrl = Url::to(['update-start']);
-$statusUrl = Url::to(['update-status']);
-$isRunningJs = $isRunning ? 'true' : 'false';
-$finishPendingJs = $state['finish_pending'] ? 'true' : 'false';
-
-$this->registerJs(<<<JS
-(function () {
-    var buttons = Array.from(document.querySelectorAll('[data-update-mode]'));
-    var logBox = document.getElementById('update-log-box');
-    var logEl = document.getElementById('update-log');
-    var statusText = document.getElementById('update-status-text');
-    var timer = null;
-    var running = {$isRunningJs};
-    var finishPending = {$finishPendingJs};
-
-    function setRunning(flag) {
-        running = flag;
-        buttons.forEach(function (button) {
-            var retry = button.dataset.updateMode === 'retry-finish';
-            button.disabled = flag || button.dataset.available !== '1' || (retry && !finishPending);
-            if (retry) { button.style.display = finishPending ? '' : 'none'; }
-        });
-    }
-
-    function poll() {
-        fetch('{$statusUrl}', {credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}})
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (data) {
-                if (!data) { return; } // во время замены файлов возможны ошибки — просто ждём
-                var st = data.state || {};
-                logBox.style.display = '';
-                var atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
-                logEl.textContent = data.log || '';
-                if (atBottom) { logEl.scrollTop = logEl.scrollHeight; }
-                statusText.textContent = st.message || (st.status === 'running' ? 'Выполняется...' : '');
-                if (st.status === 'finished' || st.status === 'failed') {
-                    clearInterval(timer);
-                    timer = null;
-                    finishPending = Boolean(st.finish_pending);
-                    setRunning(false);
-                    if (st.status === 'finished' && st.mode !== 'preview') {
-                        statusText.textContent = 'Обновление завершено' + (st.version_to ? ': v' + st.version_to : '') + '. Страница перезагрузится...';
-                        setTimeout(function () { window.location.reload(); }, 2500);
-                    }
-                }
-            })
-            .catch(function () {});
-    }
-
-    function startPolling() {
-        if (timer) { return; }
-        poll();
-        timer = setInterval(poll, 2000);
-    }
-
-    function start(mode) {
-        if (running) { return; }
-        if (mode === 'update' && !confirm('Запустить обновление админки? Во время обновления админка может быть недоступна несколько секунд.')) { return; }
-        setRunning(true);
-        statusText.textContent = 'Запускаю…';
-        var fd = new FormData();
-        fd.append(yii.getCsrfParam(), yii.getCsrfToken());
-        fd.append('mode', mode);
-        fetch('{$startUrl}', {method: 'POST', body: fd, credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}})
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                if (!data.success) {
-                    setRunning(false);
-                    statusText.textContent = data.message || 'Не удалось запустить обновление';
-                    return;
-                }
-                logBox.style.display = '';
-                startPolling();
-            })
-            .catch(function () {
-                setRunning(false);
-                statusText.textContent = 'Ошибка запроса';
-            });
-    }
-
-    buttons.forEach(function (button) {
-        button.addEventListener('click', function () { start(button.dataset.updateMode); });
-    });
-
-    if (running) { startPolling(); }
-})();
-JS
-);
+<?= Html::endTag('div') ?>
