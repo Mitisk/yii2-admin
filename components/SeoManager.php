@@ -50,9 +50,16 @@ class SeoManager extends Component
         return strtr($template, $this->context);
     }
 
-    /**
-     * Регистрация мета-тегов в представлении на основе текущего URL
-     */
+    public static function normalizePattern(string $pattern): string
+    {
+        $pattern = trim($pattern);
+        $delimiter = mb_substr($pattern, 0, 1);
+        if (in_array($delimiter, ['/', '#', '~', '@'], true)) {
+            return $pattern;
+        }
+        return '#' . str_replace('#', '\#', $pattern) . '#iu';
+    }
+
     /**
      * Активное правило с наивысшим приоритетом, паттерн которого совпал с URL.
      *
@@ -64,35 +71,39 @@ class SeoManager extends Component
      */
     public function findRule(string $url): ?array
     {
-        // Получаем все активные правила, отсортированные по приоритету
-        // В продакшене рекомендуется реализовать кэширование этого запроса
+        return $this->matchingRules($url, 1)[0] ?? null;
+    }
+
+    /**
+     * Активные совпадения в порядке применения правил.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function matchingRules(string $url, int $limit): array
+    {
+        if ($limit < 1) {
+            return [];
+        }
+
         $rules = (new Query())
             ->from('{{%seo_rules}}')
             ->where(['is_active' => true])
-            ->orderBy(['priority' => SORT_DESC])
+            ->orderBy(['priority' => SORT_DESC, 'id' => SORT_ASC])
             ->all();
 
+        $matches = [];
         foreach ($rules as $rule) {
             $pattern = trim((string)$rule['pattern']);
-            if ($pattern === '') {
+            if ($pattern === '' || @preg_match(self::normalizePattern($pattern), $url) !== 1) {
                 continue;
             }
-
-            // Добавляем разделители regex, если их нет (упрощение ввода для админа)
-            $delimiter = mb_substr($pattern, 0, 1);
-            if (!in_array($delimiter, ['/', '#', '~', '@'], true)) {
-                // Если нет разделителя, экранируем и оборачиваем
-                $pattern = '#' . str_replace('#', '\#', $pattern) . '#iu';
-            }
-
-            // Проверяем совпадение паттерна с URL
-            // Используем @ для подавления ошибок при некорректном синтаксисе в БД
-            if (@preg_match($pattern, $url) === 1) {
-                return $rule;
+            $matches[] = $rule;
+            if (count($matches) === $limit) {
+                break;
             }
         }
 
-        return null;
+        return $matches;
     }
 
     /**

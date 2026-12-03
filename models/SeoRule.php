@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Mitisk\Yii2Admin\models;
 
+use Mitisk\Yii2Admin\components\SeoManager;
 use yii\data\ActiveDataProvider;
 use yii\db\ActiveRecord;
 
@@ -49,13 +50,13 @@ class SeoRule extends ActiveRecord
         return [
             [['pattern'], 'required', 'except' => 'search'],
             [['pattern'], 'string', 'max' => 255],
-            [['pattern'], 'validateRegex'],
+            [['pattern'], 'validateRegex', 'except' => 'search'],
             [['title', 'keywords', 'og_title', 'og_image', 'robots'], 'string', 'max' => 255],
             [['description', 'og_description'], 'string'],
             [['priority'], 'integer'],
             [['priority'], 'default', 'value' => 0],
             [['is_active'], 'boolean'],
-            [['is_active'], 'default', 'value' => true],
+            [['is_active'], 'default', 'value' => true, 'except' => 'search'],
         ];
     }
 
@@ -65,16 +66,11 @@ class SeoRule extends ActiveRecord
     public function validateRegex(string $attribute): void
     {
         $pattern = $this->$attribute;
-        if (empty($pattern)) {
+        if (!is_string($pattern) || trim($pattern) === '') {
             return;
         }
 
-        $delimiter = mb_substr($pattern, 0, 1);
-        if (!in_array($delimiter, ['/', '#', '~', '@'], true)) {
-            $pattern = '#' . str_replace('#', '\#', $pattern) . '#iu';
-        }
-
-        if (@preg_match($pattern, '') === false) {
+        if (@preg_match(SeoManager::normalizePattern($pattern), '') === false) {
             $this->addError($attribute, 'Некорректное регулярное выражение.');
         }
     }

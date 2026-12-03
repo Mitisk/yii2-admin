@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Mitisk\Yii2Admin\controllers;
 
 use Mitisk\Yii2Admin\components\BaseController;
+use Mitisk\Yii2Admin\components\SeoManager;
 use Mitisk\Yii2Admin\models\SeoRule;
 use Yii;
 use yii\filters\AccessControl;
@@ -46,13 +47,46 @@ class SeoRuleController extends BaseController
      */
     public function actionIndex(): string
     {
+        $request = Yii::$app->request;
         $searchModel = new SeoRule();
-        $dataProvider = $searchModel->search(Yii::$app->request->queryParams);
+        $dataProvider = $searchModel->search($request->queryParams);
+        $inspect = $request->get('inspect', '');
+        $inspectInput = is_string($inspect) ? trim($inspect) : '';
+        $url = $inspectInput === '' ? null : $this->inspectionUrl($inspectInput);
+        $hasInspection = !is_string($inspect) || $inspectInput !== '';
+        $matches = $url === null ? [] : (new SeoManager())->matchingRules($url, 7);
 
         return $this->render('index', [
             'searchModel' => $searchModel,
             'dataProvider' => $dataProvider,
+            'inspectInput' => $inspectInput,
+            'inspectUrl' => $url,
+            'hasInspection' => $hasInspection,
+            'matches' => array_slice($matches, 0, 6),
+            'hasMoreMatches' => count($matches) > 6,
         ]);
+    }
+
+    /** Приводит введённый адрес к path и query, как в Request::$url. */
+    private function inspectionUrl(string $input): ?string
+    {
+        if (strlen($input) > 2048 || preg_match('/[\x00-\x20\x7f]/', $input)) {
+            return null;
+        }
+        $parts = parse_url($input);
+        if ($parts === false) {
+            return null;
+        }
+        $scheme = strtolower($parts['scheme'] ?? '');
+        if ($scheme !== '') {
+            if (!in_array($scheme, ['http', 'https'], true) || empty($parts['host'])) {
+                return null;
+            }
+        } elseif (!str_starts_with($input, '/') || str_starts_with($input, '//')) {
+            return null;
+        }
+        $path = $parts['path'] ?? '/';
+        return $path . (isset($parts['query']) ? '?' . $parts['query'] : '');
     }
 
     /**
@@ -64,6 +98,7 @@ class SeoRuleController extends BaseController
     public function actionCreate(): string|Response
     {
         $model = new SeoRule();
+        $model->loadDefaultValues();
 
         $pattern = Yii::$app->request->get('pattern');
         if (is_string($pattern) && !Yii::$app->request->isPost) {

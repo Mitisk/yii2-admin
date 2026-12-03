@@ -99,6 +99,14 @@ use Mitisk\Yii2Admin\Module;
                         </a>
                     </li>
 
+                    <?php $seoActive = Yii::$app->controller?->uniqueId === 'admin/seo-rule'; ?>
+                    <li class="menu-item<?= $seoActive ? ' active' : '' ?>">
+                        <a href="<?= \yii\helpers\Html::encode(\yii\helpers\Url::to(['/admin/seo-rule'])) ?>"<?= $seoActive ? ' aria-current="true"' : '' ?>>
+                            <div class="icon"><i class="icon-search"></i></div>
+                            <div class="text">SEO-правила</div>
+                        </a>
+                    </li>
+
                     <?php /* Раздел появляется сам, если в проекте установлен mitisk/yii2-lightweight-waf */ ?>
                     <?php if (\Mitisk\Yii2Admin\components\WafBridge::isInstalled()): ?>
                         <li class="menu-item <?= MenuHelper::build([

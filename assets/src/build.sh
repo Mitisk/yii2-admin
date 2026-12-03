@@ -25,6 +25,8 @@ npx --yes esbuild src/admin/menu-editor.css --minify --outfile=css/menu-editor.m
 # Журналы: действия и ошибки сайта (LogAsset)
 npx --yes esbuild src/admin/log.js  --minify --target=es2017 --legal-comments=none --outfile=js/log.min.js
 npx --yes esbuild src/admin/log.css --minify --outfile=css/log.min.css
+npx --yes esbuild src/admin/seo-rule.js --minify --target=es2017 --legal-comments=none --outfile=js/seo-rule.min.js
+npx --yes esbuild src/admin/seo-rule.css --minify --outfile=css/seo-rule.min.css
 npx --yes esbuild src/admin/waf.js --minify --target=es2017 --legal-comments=none --outfile=js/waf.min.js
 npx --yes esbuild src/admin/waf.css --minify --outfile=css/waf.min.css
 npx --yes esbuild src/admin/update.js --minify --target=es2017 --legal-comments=none --outfile=js/update.min.js
