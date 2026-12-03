@@ -32,7 +32,7 @@ class SelfUpdateService extends Component
 {
     public const PACKAGE = 'mitisk/yii2-admin';
     public const CONTENT_PACKAGE = 'mitisk/yii2-admin-content';
-    private const WAF_PACKAGE = 'mitisk/yii2-lightweight-waf';
+    public const WAF_PACKAGE = 'mitisk/yii2-lightweight-waf';
 
     public const PATH_SETTINGS = ['php_path', 'composer_path'];
 
@@ -40,6 +40,12 @@ class SelfUpdateService extends Component
     public const MODE_PREVIEW = 'preview';
     public const MODE_RETRY_FINISH = 'retry-finish';
     public const MODE_INSTALL_CONTENT = 'install-content';
+    public const MODE_INSTALL_WAF = 'install-waf';
+
+    private const INSTALL_PACKAGES = [
+        self::MODE_INSTALL_CONTENT => [self::CONTENT_PACKAGE, '^1.0'],
+        self::MODE_INSTALL_WAF => [self::WAF_PACKAGE, '^2.3'],
+    ];
 
     public const STATUS_IDLE = 'idle';
     public const STATUS_STARTING = 'starting';
@@ -255,6 +261,19 @@ class SelfUpdateService extends Component
         return $packages;
     }
 
+    /**
+     * @param array<string, string|null> $installed
+     * @return array<string, bool> Доступность фоновой установки по режимам.
+     */
+    public function getInstallAvailability(array $installed): array
+    {
+        $availability = [];
+        foreach (self::INSTALL_PACKAGES as $mode => [$package]) {
+            $availability[$mode] = !array_key_exists($package, $installed) && $this->canRunInBackground($mode);
+        }
+        return $availability;
+    }
+
     /** @return array<string, string|null> Версии установленных пакетов из метаданных Composer. */
     public function getInstalledVersions(): array
     {
@@ -388,7 +407,7 @@ class SelfUpdateService extends Component
     private function checksForMode(string $mode): array
     {
         $checks = $this->checkBackground();
-        if ($mode === self::MODE_INSTALL_CONTENT) {
+        if (isset(self::INSTALL_PACKAGES[$mode])) {
             $checks[] = [
                 'key' => 'composer_json_writable',
                 'ok' => is_writable($this->getProjectRoot() . '/composer.json'),
@@ -675,6 +694,7 @@ class SelfUpdateService extends Component
             $successMessage = match ($mode) {
                 self::MODE_PREVIEW => 'Проверка обновления завершена. План Composer показан в логе.',
                 self::MODE_INSTALL_CONTENT => 'Пакет контента установлен.',
+                self::MODE_INSTALL_WAF => 'Пакет WAF установлен. Подключение на сайте настраивается в web/index.php.',
                 default => 'Обновление завершено.',
             };
             $this->saveState(array_merge($final, [
@@ -697,7 +717,7 @@ class SelfUpdateService extends Component
      */
     private function validateMode(string $mode): void
     {
-        if (!in_array($mode, [self::MODE_UPDATE, self::MODE_PREVIEW, self::MODE_RETRY_FINISH, self::MODE_INSTALL_CONTENT], true)) {
+        if (!isset(self::INSTALL_PACKAGES[$mode]) && !in_array($mode, [self::MODE_UPDATE, self::MODE_PREVIEW, self::MODE_RETRY_FINISH], true)) {
             throw new \InvalidArgumentException('Неизвестный режим обновления.');
         }
     }
@@ -714,9 +734,9 @@ class SelfUpdateService extends Component
             return 1;
         }
 
-        $installContent = $mode === self::MODE_INSTALL_CONTENT;
-        if ($installContent && array_key_exists(self::CONTENT_PACKAGE, $this->getInstalledVersions())) {
-            $out('Пакет контента уже установлен.');
+        $installPackage = self::INSTALL_PACKAGES[$mode][0] ?? null;
+        if ($installPackage !== null && array_key_exists($installPackage, $this->getInstalledVersions())) {
+            $out('Пакет ' . $installPackage . ' уже установлен.');
             return $this->getState()['finish_pending'] ? $this->runFinish($out) : 0;
         }
 
@@ -724,8 +744,8 @@ class SelfUpdateService extends Component
         if ($code !== 0 || $mode === self::MODE_PREVIEW) {
             return $code;
         }
-        if ($installContent && !array_key_exists(self::CONTENT_PACKAGE, $this->getInstalledVersions())) {
-            $message = 'Composer завершил работу, но пакет контента отсутствует в vendor.';
+        if ($installPackage !== null && !array_key_exists($installPackage, $this->getInstalledVersions())) {
+            $message = 'Пакет ' . $installPackage . ' отсутствует в vendor после завершения Composer.';
             $this->updateState(['message' => $message]);
             $out($message);
             return 1;
@@ -749,14 +769,14 @@ class SelfUpdateService extends Component
         $constraint = $this->getConstraint();
         $out('Ограничение в composer.json: ' . ($constraint ?? 'не найдено'));
 
-        $installContent = $mode === self::MODE_INSTALL_CONTENT;
+        $install = self::INSTALL_PACKAGES[$mode] ?? null;
         $preview = $mode === self::MODE_PREVIEW;
-        $command = $installContent ? 'require' : 'update';
-        if ($installContent) {
+        $command = $install === null ? 'update' : 'require';
+        if ($install !== null) {
+            [$package, $defaultConstraint] = $install;
             $manifest = $this->getProjectManifest();
-            $contentConstraint = $manifest['require'][self::CONTENT_PACKAGE]
-                ?? $manifest['require-dev'][self::CONTENT_PACKAGE] ?? '^1.0';
-            $packages = [self::CONTENT_PACKAGE . ':' . $contentConstraint];
+            $constraint = $manifest['require'][$package] ?? $manifest['require-dev'][$package] ?? $defaultConstraint;
+            $packages = [$package . ':' . $constraint];
         } else {
             $packages = $this->getUpdatePackages();
         }
@@ -769,11 +789,11 @@ class SelfUpdateService extends Component
             '--optimize-autoloader',
         ]);
         if ($this->isInstalledWithoutDev()) {
-            $args[] = $installContent ? '--update-no-dev' : '--no-dev';
+            $args[] = $install === null ? '--no-dev' : '--update-no-dev';
         }
         if ($preview) {
             array_push($args, '--dry-run', '--no-scripts', '--no-ansi');
-        } elseif (!$installContent) {
+        } elseif ($install === null) {
             $this->updateState(['finish_pending' => false]);
         }
         $out('');

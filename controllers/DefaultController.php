@@ -4,6 +4,7 @@ namespace Mitisk\Yii2Admin\controllers;
 
 use Mitisk\Yii2Admin\components\BaseController;
 use Mitisk\Yii2Admin\components\SelfUpdateService;
+use Mitisk\Yii2Admin\components\WafBridge;
 use Mitisk\Yii2Admin\Module;
 use Yii;
 use Mitisk\Yii2Admin\models\LoginForm;
@@ -257,7 +258,6 @@ class DefaultController extends BaseController
         $latest = Module::getLatestRelease();
         $constraint = $service->getConstraint();
         $packageVersions = $service->getInstalledVersions();
-        $contentInstalled = array_key_exists(SelfUpdateService::CONTENT_PACKAGE, $packageVersions);
 
         return $this->render('update', [
             'packages' => $service->getUpdatePackages(),
@@ -271,9 +271,10 @@ class DefaultController extends BaseController
             'canRun' => $service->canRunInBackground(),
             'canPreview' => $service->canRunInBackground(SelfUpdateService::MODE_PREVIEW),
             'canRetryFinish' => $service->canRunInBackground(SelfUpdateService::MODE_RETRY_FINISH),
-            'contentInstalled' => $contentInstalled,
             'contentEnabled' => $this->module->enableContent,
-            'canInstallContent' => !$contentInstalled && $service->canRunInBackground(SelfUpdateService::MODE_INSTALL_CONTENT),
+            'installAvailable' => $service->getInstallAvailability($packageVersions),
+            'wafSupported' => WafBridge::isSupported(),
+            'wafRunning' => WafBridge::isRunning(),
             'state' => $service->getState(),
             'log' => $service->readLog(),
             'yiiScript' => $service->getYiiScript() ?? ($service->getProjectRoot() . '/yii'),

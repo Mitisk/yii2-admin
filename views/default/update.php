@@ -18,9 +18,10 @@ use yii\helpers\Url;
 /** @var bool $canRun */
 /** @var bool $canPreview */
 /** @var bool $canRetryFinish */
-/** @var bool $contentInstalled */
 /** @var bool $contentEnabled */
-/** @var bool $canInstallContent */
+/** @var array<string, bool> $installAvailable */
+/** @var bool $wafSupported */
+/** @var bool $wafRunning */
 /** @var array<string, mixed> $state */
 /** @var string $log */
 /** @var string $yiiScript */
@@ -42,6 +43,7 @@ $modes = [
     SelfUpdateService::MODE_PREVIEW => 'Проверка обновления',
     SelfUpdateService::MODE_RETRY_FINISH => 'Повтор завершения',
     SelfUpdateService::MODE_INSTALL_CONTENT => 'Установка пакета контента',
+    SelfUpdateService::MODE_INSTALL_WAF => 'Установка WAF',
 ];
 [$statusLabel, $statusTone, $defaultMessage] = $states[$state['status']] ?? $states[SelfUpdateService::STATUS_IDLE];
 $isRunning = $statusTone === 'active';
@@ -53,14 +55,43 @@ $shellWord = $windows
     : static fn (string $word): string => escapeshellarg($word);
 $yiiCommand = ($windows ? '& ' : '') . $shellWord($phpPath) . ' ' . $shellWord($yiiScript);
 $manualCmd = $yiiCommand . ' admin/update';
+$addons = [
+    SelfUpdateService::MODE_INSTALL_CONTENT => [
+        'id' => 'update-content-title',
+        'package' => SelfUpdateService::CONTENT_PACKAGE,
+        'icon' => 'fa-file-alt',
+        'title' => 'Страницы и текстовые блоки',
+        'description' => 'Редакторы страниц и текстовых блоков в разделе «Контент». Можно использовать их без публичных страниц. Установка сохраняет существующие данные.',
+        'note' => $contentEnabled ? null : 'Раздел отключён в конфиге модуля <code>admin</code> параметром <code>enableContent</code>.',
+        'button' => 'Установить пакет контента',
+        'docsLabel' => 'Документация модуля',
+        'docsUrl' => 'https://github.com/Mitisk/yii2-admin-content#readme',
+    ],
+    SelfUpdateService::MODE_INSTALL_WAF => [
+        'id' => 'update-waf-title',
+        'package' => SelfUpdateService::WAF_PACKAGE,
+        'icon' => 'fa-shield-alt',
+        'title' => 'Защита сайта (WAF)',
+        'description' => 'Фильтрует запросы до запуска Yii. Правила, блокировки и журнал доступны в разделе «Защита».',
+        'note' => $wafRunning
+            ? 'WAF подключён к сайту.'
+            : 'Для запуска подключите WAF в <code>web/index.php</code> после автозагрузчика Composer и до Yii.',
+        'button' => 'Установить WAF',
+        'docsLabel' => 'Инструкция по подключению',
+        'docsUrl' => 'https://github.com/Mitisk/yii2-lightweight-waf#установка',
+        'settings' => $wafSupported ? ['/admin/waf/index'] : null,
+    ],
+];
 $commands = [
     ['Проверить обновление', $manualCmd . ' --mode=preview', false],
     ['Обновить пакеты', $manualCmd, false],
     ['Проверить окружение', $yiiCommand . ' admin/update/check', false],
     ['Повторить миграции и завершение', $manualCmd . ' --mode=retry-finish', true],
 ];
-if (!$contentInstalled) {
-    $commands[] = ['Установить пакет контента', $manualCmd . ' --mode=' . SelfUpdateService::MODE_INSTALL_CONTENT, false];
+foreach ($addons as $mode => $addon) {
+    if (!array_key_exists($addon['package'], $packageVersions)) {
+        $commands[] = [$addon['button'], $manualCmd . ' --mode=' . $mode, false];
+    }
 }
 $stateForClient = array_intersect_key($state, array_fill_keys(['status', 'message', 'mode', 'finish_pending', 'started_at', 'finished_at', 'exit_code'], true));
 $versionTone = $hasNewVersion ? 'active' : ($latestVersion ? 'success' : 'neutral');
@@ -145,35 +176,51 @@ $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($la
                 </div>
             </section>
 
-            <section class="upd-card upd-surface" aria-labelledby="update-content-title">
-                <div class="upd-heading">
-                    <h2 id="update-content-title"><i class="fas fa-file-alt" aria-hidden="true"></i> Страницы и текстовые блоки</h2>
-                    <?php if ($contentInstalled) : ?>
-                        <span class="upd-pill" data-tone="success">Пакет установлен</span>
-                    <?php endif; ?>
-                </div>
-                <p class="upd-muted">Модуль для редактирования страниц и текстовых блоков в разделе «Контент». Можно использовать редакторы без публичных страниц. При установке сохраняются существующие страницы и блоки.</p>
-                <?php if (!$contentEnabled) : ?>
-                    <p class="upd-muted">Раздел отключён в конфиге модуля <code>admin</code> параметром <code>enableContent</code>.</p>
-                <?php elseif (!$contentInstalled && !$canInstallContent && !$windows && $canRun) : ?>
-                    <p class="upd-muted">Для установки пакета нужен доступ на запись в <code>composer.json</code>.</p>
-                <?php endif; ?>
-                <div class="upd-actions">
-                    <?php if (!$contentInstalled && $canInstallContent) : ?>
-                        <?= Html::button('<i class="fas fa-plus" aria-hidden="true"></i> Установить пакет контента', [
-                            'class' => 'upd-button',
-                            'data-update-mode' => SelfUpdateService::MODE_INSTALL_CONTENT,
-                            'data-available' => '1',
-                            'disabled' => $isRunning,
-                        ]) ?>
-                    <?php elseif (!$contentInstalled) : ?>
-                        <a class="upd-button" href="#update-cli" data-update-cli>
-                            <i class="fas fa-terminal" aria-hidden="true"></i> Команда установки
-                        </a>
-                    <?php endif; ?>
-                    <?= Html::a('Документация модуля', 'https://github.com/Mitisk/yii2-admin-content#readme') ?>
-                </div>
-            </section>
+            <div class="upd-addons">
+                <?php foreach ($addons as $mode => $addon) :
+                    $installed = array_key_exists($addon['package'], $packageVersions);
+                    $available = $installAvailable[$mode]; ?>
+                    <section class="upd-card upd-surface upd-addon" aria-labelledby="<?= Html::encode($addon['id']) ?>">
+                        <div class="upd-heading">
+                            <h2 id="<?= Html::encode($addon['id']) ?>"><i class="fas <?= Html::encode($addon['icon']) ?>" aria-hidden="true"></i> <?= Html::encode($addon['title']) ?></h2>
+                            <?php if ($installed) : ?>
+                                <span class="upd-pill" data-tone="success">Пакет установлен</span>
+                            <?php endif; ?>
+                        </div>
+                        <p class="upd-muted"><?= Html::encode($addon['description']) ?></p>
+                        <?php if ($addon['note'] !== null) : ?>
+                            <p class="upd-muted"><?= $addon['note'] ?></p>
+                        <?php endif; ?>
+                        <?php if (!$installed && !$available && !$windows && $canRun) : ?>
+                            <p class="upd-muted">Для установки пакета нужен доступ на запись в <code>composer.json</code>.</p>
+                        <?php endif; ?>
+                        <div class="upd-actions">
+                            <?php if ($available) : ?>
+                                <?= Html::button('<i class="fas fa-plus" aria-hidden="true"></i> ' . Html::encode($addon['button']), [
+                                    'class' => 'upd-button',
+                                    'data-update-mode' => $mode,
+                                    'data-available' => '1',
+                                    'disabled' => $isRunning,
+                                ]) ?>
+                            <?php elseif (!$installed) : ?>
+                                <a class="upd-button" href="#update-cli" data-update-cli>
+                                    <i class="fas fa-terminal" aria-hidden="true"></i> Команда установки
+                                </a>
+                            <?php else : ?>
+                                <?= Html::button('Что дальше', [
+                                    'class' => 'upd-button',
+                                    'data-update-guide' => $mode,
+                                    'aria-haspopup' => 'dialog',
+                                ]) ?>
+                                <?php if (!empty($addon['settings'])) : ?>
+                                    <?= Html::a('Открыть «Защиту»', $addon['settings'], ['class' => 'upd-button']) ?>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                            <?= Html::a($addon['docsLabel'], $addon['docsUrl']) ?>
+                        </div>
+                    </section>
+                <?php endforeach; ?>
+            </div>
 
             <section class="upd-card upd-surface" id="update-log-box" aria-labelledby="update-log-title">
                 <div class="upd-heading">
@@ -265,4 +312,10 @@ $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($la
             </div>
         </details>
     </div>
+    <?= $this->render('_update_install_guides', [
+        'addons' => $addons,
+        'packageVersions' => $packageVersions,
+        'contentEnabled' => $contentEnabled,
+        'wafRunning' => $wafRunning,
+    ]) ?>
 <?= Html::endTag('div') ?>

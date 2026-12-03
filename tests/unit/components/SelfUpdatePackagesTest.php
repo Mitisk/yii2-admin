@@ -60,6 +60,12 @@ final class SelfUpdatePackagesTest extends TestCase
                 SelfUpdateService::MODE_INSTALL_CONTENT,
                 '1.0.*',
             ],
+            'первая установка WAF' => [
+                ['packages' => [['name' => 'mitisk/yii2-admin']], 'dev' => true],
+                ['mitisk/yii2-lightweight-waf:^2.3'],
+                false,
+                SelfUpdateService::MODE_INSTALL_WAF,
+            ],
         ];
     }
 
@@ -92,9 +98,10 @@ final class SelfUpdatePackagesTest extends TestCase
                     echo "  - Upgrading mitisk/yii2-admin (1.8.8 => 1.8.9)\n";
                 }
                 if ($argv[1] === 'require') {
+                    $package = explode(':', $argv[2], 2)[0];
                     $metadata = 'vendor/composer/installed.json';
                     $installed = json_decode(file_get_contents($metadata), true, flags: JSON_THROW_ON_ERROR);
-                    $installed['packages'][] = ['name' => 'mitisk/yii2-admin-content', 'version' => 'v1.0.0'];
+                    $installed['packages'][] = ['name' => $package];
                     file_put_contents($metadata, json_encode($installed, JSON_THROW_ON_ERROR));
                 }
                 PHP);
@@ -118,7 +125,7 @@ final class SelfUpdatePackagesTest extends TestCase
 
             $lines = [];
             $out = static function (string $line) use (&$lines): void { $lines[] = $line; };
-            $install = $mode === SelfUpdateService::MODE_INSTALL_CONTENT;
+            $install = in_array($mode, [SelfUpdateService::MODE_INSTALL_CONTENT, SelfUpdateService::MODE_INSTALL_WAF], true);
             if ($install) {
                 touch($project . '/fail-finish');
             }
@@ -146,7 +153,8 @@ final class SelfUpdatePackagesTest extends TestCase
                 self::assertSame(0, $service->run($out, false, $mode));
                 self::assertFileDoesNotExist($project . '/composer-args.json');
                 self::assertFalse($service->getState()['finish_pending']);
-                self::assertContains(SelfUpdateService::CONTENT_PACKAGE, $service->getUpdatePackages());
+                $package = explode(':', $extraPackages[0], 2)[0];
+                self::assertContains($package, $service->getUpdatePackages());
             } else {
                 self::assertSame(['admin/update/finish'], json_decode(file_get_contents($project . '/yii-args.json'), true, flags: JSON_THROW_ON_ERROR));
                 touch($project . '/fail-finish');

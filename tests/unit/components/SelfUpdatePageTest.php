@@ -62,7 +62,7 @@ final class SelfUpdatePageTest extends TestCase
         }
     }
 
-    public function testContentCardOffersInstallationUntilPackageIsInstalled(): void
+    public function testAddonCardsOfferInstallationUntilPackagesAreInstalled(): void
     {
         $this->loginAs(self::ADMIN_ID);
         Yii::$app->cache->set('admin_latest_release', '1.9.0');
@@ -71,7 +71,9 @@ final class SelfUpdatePageTest extends TestCase
 
             public function getInstalledVersions(): array
             {
-                return $this->installed ? [self::CONTENT_PACKAGE => 'v1.0.0'] : [];
+                return $this->installed
+                    ? [self::CONTENT_PACKAGE => 'v1.0.0', self::WAF_PACKAGE => 'v2.3.1']
+                    : [];
             }
 
             public function checkBackground(): array
@@ -84,6 +86,10 @@ final class SelfUpdatePageTest extends TestCase
             $html = (string)$this->runAction('admin/default/update');
             self::assertStringContainsString('Страницы и текстовые блоки', $html);
             self::assertStringContainsString('data-update-mode="install-content" data-available="1"', $html);
+            self::assertStringContainsString('Защита сайта (WAF)', $html);
+            self::assertStringContainsString('data-update-mode="install-waf" data-available="1"', $html);
+            self::assertStringContainsString('--mode=install-waf', $html);
+            self::assertStringNotContainsString('id="update-guide-install-waf"', $html);
 
             $service->installed = true;
             $html = (string)$this->runAction('admin/default/update');
@@ -91,6 +97,15 @@ final class SelfUpdatePageTest extends TestCase
             self::assertStringContainsString('mitisk/yii2-admin-content', $html);
             self::assertStringNotContainsString('data-update-mode="install-content"', $html);
             self::assertStringNotContainsString('--mode=install-content', $html);
+            self::assertStringContainsString('mitisk/yii2-lightweight-waf', $html);
+            self::assertStringContainsString('<code>web/index.php</code>', $html);
+            self::assertStringNotContainsString('data-update-mode="install-waf"', $html);
+            self::assertStringNotContainsString('--mode=install-waf', $html);
+            self::assertStringContainsString('id="update-guide-install-waf"', $html);
+            self::assertStringContainsString('data-update-copy="update-waf-bootstrap"', $html);
+            self::assertStringContainsString('LightweightWaf::run([', $html);
+            self::assertStringContainsString('id="update-guide-install-content"', $html);
+            self::assertStringContainsString("'enablePublicPages' =&gt; false", $html);
         } finally {
             Yii::$container->clear(SelfUpdateService::class);
         }

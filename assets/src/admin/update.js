@@ -84,6 +84,28 @@
         if (element.textContent !== text) { element.textContent = text; }
     }
 
+    function showGuide(mode) {
+        var dialog = document.getElementById('update-guide-' + mode);
+        if (!dialog || dialog.open || typeof dialog.showModal !== 'function') { return false; }
+        dialog.showModal();
+        return true;
+    }
+
+    function showFinishedGuide(state) {
+        if (state.status !== 'finished' || !state.finished_at) { return; }
+        var key = 'admin-update-guide';
+        var value = [state.mode, state.started_at, state.finished_at].join(':');
+        try {
+            if (localStorage.getItem(key) === value) { return; }
+        } catch (error) {
+            showGuide(state.mode);
+            return;
+        }
+        if (showGuide(state.mode)) {
+            try { localStorage.setItem(key, value); } catch (error) { /* Руководство уже открыто. */ }
+        }
+    }
+
     function decode(response) {
         if (!response.ok) { throw new Error('HTTP ' + response.status); }
         return response.json();
@@ -120,7 +142,8 @@
         if (busy) { return; }
         var confirmations = {
             update: 'Запустить обновление админки? Во время установки пакетов админка может быть недоступна несколько секунд.',
-            'install-content': 'Установить пакет контента и применить миграции?'
+            'install-content': 'Установить пакет контента и применить миграции?',
+            'install-waf': 'Установить пакет WAF?'
         };
         if (confirmations[mode] && !window.confirm(confirmations[mode])) { return; }
         var before = log.textContent;
@@ -152,7 +175,7 @@
         field.value = text;
         field.className = 'upd-copy-buffer';
         field.readOnly = true;
-        root.appendChild(field);
+        (button.closest('dialog') || root).appendChild(field);
         field.select();
         try {
             if (!document.execCommand('copy')) { throw new Error('Copy unavailable'); }
@@ -191,8 +214,10 @@
     root.addEventListener('click', function (event) {
         var button = event.target.closest('button[data-update-mode]');
         var copyButton = event.target.closest('[data-update-copy]');
+        var guideButton = event.target.closest('[data-update-guide]');
         if (button) { start(button.dataset.updateMode); }
         if (copyButton) { copy(copyButton); }
+        if (guideButton) { showGuide(guideButton.dataset.updateGuide); }
         if (event.target.closest('[data-update-cli]')) { cli.open = true; }
     });
     log.addEventListener('scroll', updateLogControls, {passive: true});
@@ -201,6 +226,7 @@
 
     if (location.hash === '#update-cli') { cli.open = true; }
     paint(initial, log.textContent);
+    showFinishedGuide(initial);
     if (busy) {
         log.scrollTop = log.scrollHeight;
         schedulePoll();
