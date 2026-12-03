@@ -241,10 +241,6 @@
 :where(.main-content-wrap) .form-select:focus { border-color: var(--Main); box-shadow: 0 0 0 3px rgba(34, 117, 252, .1); outline: 0; }
 :where(.main-content-wrap) :where(.form-control, .form-select):disabled { background-color: var(--bg-table-1); color: var(--Note); }
 
-/* Многострочное поле с rows — по числу строк, а не 200px темы */
-:where(.main-content-wrap) textarea[rows]:not([class]),
-:where(.main-content-wrap) textarea.form-control[rows] { height: auto !important; min-height: 0; }
-
 :where(.main-content-wrap) form > .form-group:not(:last-child) { margin-bottom: 18px; }
 /* Поле ActiveForm из yii2-bootstrap5: .mb-3 считается от 10px темы и даёт слишком тесный отступ */
 :where(.main-content-wrap) form > .mb-3[class*="field-"]:not(:last-child) { margin-bottom: 18px !important; }
