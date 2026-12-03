@@ -118,7 +118,11 @@
     var lastState = initial;
     function start(mode) {
         if (busy) { return; }
-        if (mode === 'update' && !window.confirm('Запустить обновление админки? Во время установки пакетов админка может быть недоступна несколько секунд.')) { return; }
+        var confirmations = {
+            update: 'Запустить обновление админки? Во время установки пакетов админка может быть недоступна несколько секунд.',
+            'install-content': 'Установить пакет контента и применить миграции?'
+        };
+        if (confirmations[mode] && !window.confirm(confirmations[mode])) { return; }
         var before = log.textContent;
         var form = new FormData();
         form.append(yii.getCsrfParam(), yii.getCsrfToken());

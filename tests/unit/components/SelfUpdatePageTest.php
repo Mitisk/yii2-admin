@@ -55,6 +55,42 @@ final class SelfUpdatePageTest extends TestCase
             self::assertStringContainsString('data-update-mode="preview" data-available="1"', $html);
             self::assertMatchesRegularExpression('/<button(?=[^>]*data-update-mode="retry-finish")(?=[^>]*data-available="1")(?![^>]*\bhidden\b)[^>]*>/', $html);
             self::assertStringContainsString('--mode=retry-finish', $html);
+            self::assertStringContainsString('Команда установки', $html);
+            self::assertStringContainsString('--mode=install-content', $html);
+        } finally {
+            Yii::$container->clear(SelfUpdateService::class);
+        }
+    }
+
+    public function testContentCardOffersInstallationUntilPackageIsInstalled(): void
+    {
+        $this->loginAs(self::ADMIN_ID);
+        Yii::$app->cache->set('admin_latest_release', '1.9.0');
+        $service = new class extends SelfUpdateService {
+            public bool $installed = false;
+
+            public function getInstalledVersions(): array
+            {
+                return $this->installed ? [self::CONTENT_PACKAGE => 'v1.0.0'] : [];
+            }
+
+            public function checkBackground(): array
+            {
+                return [];
+            }
+        };
+        Yii::$container->setSingleton(SelfUpdateService::class, $service);
+        try {
+            $html = (string)$this->runAction('admin/default/update');
+            self::assertStringContainsString('Страницы и текстовые блоки', $html);
+            self::assertStringContainsString('data-update-mode="install-content" data-available="1"', $html);
+
+            $service->installed = true;
+            $html = (string)$this->runAction('admin/default/update');
+            self::assertStringContainsString('Пакет установлен', $html);
+            self::assertStringContainsString('mitisk/yii2-admin-content', $html);
+            self::assertStringNotContainsString('data-update-mode="install-content"', $html);
+            self::assertStringNotContainsString('--mode=install-content', $html);
         } finally {
             Yii::$container->clear(SelfUpdateService::class);
         }

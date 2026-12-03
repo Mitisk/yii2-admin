@@ -154,6 +154,9 @@ composer require aws/aws-sdk-php      # только если нужен S3
   `composer update --dry-run` с версиями пакетов. Если Composer прошёл, а постобработка
   завершилась ошибкой, «Повторить миграции и завершение» (`--mode=retry-finish`) запускает
   только `admin/update/finish`.
+- Карточка «Страницы и текстовые блоки» устанавливает `mitisk/yii2-admin-content` в режиме
+  `php yii admin/update --mode=install-content`. Режим требует записи в `composer.json` и использует
+  уже заданное ограничение пакета, если оно есть. После установки запускается `admin/update/finish`.
 - На экране видны версии установленных пакетов, ошибки окружения и журнал текущей операции.
   Ручные команды можно скопировать из блока «Команды для сервера».
 - Команда делает: `composer update mitisk/yii2-admin --with-dependencies

@@ -18,6 +18,9 @@ use yii\helpers\Url;
 /** @var bool $canRun */
 /** @var bool $canPreview */
 /** @var bool $canRetryFinish */
+/** @var bool $contentInstalled */
+/** @var bool $contentEnabled */
+/** @var bool $canInstallContent */
 /** @var array<string, mixed> $state */
 /** @var string $log */
 /** @var string $yiiScript */
@@ -38,6 +41,7 @@ $modes = [
     SelfUpdateService::MODE_UPDATE => 'Обновление пакетов',
     SelfUpdateService::MODE_PREVIEW => 'Проверка обновления',
     SelfUpdateService::MODE_RETRY_FINISH => 'Повтор завершения',
+    SelfUpdateService::MODE_INSTALL_CONTENT => 'Установка пакета контента',
 ];
 [$statusLabel, $statusTone, $defaultMessage] = $states[$state['status']] ?? $states[SelfUpdateService::STATUS_IDLE];
 $isRunning = $statusTone === 'active';
@@ -55,6 +59,9 @@ $commands = [
     ['Проверить окружение', $yiiCommand . ' admin/update/check', false],
     ['Повторить миграции и завершение', $manualCmd . ' --mode=retry-finish', true],
 ];
+if (!$contentInstalled) {
+    $commands[] = ['Установить пакет контента', $manualCmd . ' --mode=' . SelfUpdateService::MODE_INSTALL_CONTENT, false];
+}
 $stateForClient = array_intersect_key($state, array_fill_keys(['status', 'message', 'mode', 'finish_pending', 'started_at', 'finished_at', 'exit_code'], true));
 $versionTone = $hasNewVersion ? 'active' : ($latestVersion ? 'success' : 'neutral');
 $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($latestVersion ? 'Версия актуальна' : 'Версия на GitHub недоступна');
@@ -135,6 +142,36 @@ $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($la
                 <div class="upd-operation" role="status" aria-live="polite">
                     <span class="upd-pill" data-tone="<?= $statusTone ?>" data-update-operation><?= Html::encode($statusLabel) ?></span>
                     <span data-update-message><?= Html::encode($state['message'] ?: $defaultMessage) ?></span>
+                </div>
+            </section>
+
+            <section class="upd-card upd-surface" aria-labelledby="update-content-title">
+                <div class="upd-heading">
+                    <h2 id="update-content-title"><i class="fas fa-file-alt" aria-hidden="true"></i> Страницы и текстовые блоки</h2>
+                    <?php if ($contentInstalled) : ?>
+                        <span class="upd-pill" data-tone="success">Пакет установлен</span>
+                    <?php endif; ?>
+                </div>
+                <p class="upd-muted">Модуль для редактирования страниц и текстовых блоков в разделе «Контент». Можно использовать редакторы без публичных страниц. При установке сохраняются существующие страницы и блоки.</p>
+                <?php if (!$contentEnabled) : ?>
+                    <p class="upd-muted">Раздел отключён в конфиге модуля <code>admin</code> параметром <code>enableContent</code>.</p>
+                <?php elseif (!$contentInstalled && !$canInstallContent && !$windows && $canRun) : ?>
+                    <p class="upd-muted">Для установки пакета нужен доступ на запись в <code>composer.json</code>.</p>
+                <?php endif; ?>
+                <div class="upd-actions">
+                    <?php if (!$contentInstalled && $canInstallContent) : ?>
+                        <?= Html::button('<i class="fas fa-plus" aria-hidden="true"></i> Установить пакет контента', [
+                            'class' => 'upd-button',
+                            'data-update-mode' => SelfUpdateService::MODE_INSTALL_CONTENT,
+                            'data-available' => '1',
+                            'disabled' => $isRunning,
+                        ]) ?>
+                    <?php elseif (!$contentInstalled) : ?>
+                        <a class="upd-button" href="#update-cli" data-update-cli>
+                            <i class="fas fa-terminal" aria-hidden="true"></i> Команда установки
+                        </a>
+                    <?php endif; ?>
+                    <?= Html::a('Документация модуля', 'https://github.com/Mitisk/yii2-admin-content#readme') ?>
                 </div>
             </section>
 

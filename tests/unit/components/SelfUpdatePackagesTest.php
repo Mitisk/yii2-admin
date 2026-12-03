@@ -47,15 +47,29 @@ final class SelfUpdatePackagesTest extends TestCase
                 false,
                 SelfUpdateService::MODE_PREVIEW,
             ],
+            'первая установка пакета контента' => [
+                ['packages' => [['name' => 'mitisk/yii2-admin']], 'dev' => true],
+                ['mitisk/yii2-admin-content:^1.0'],
+                false,
+                SelfUpdateService::MODE_INSTALL_CONTENT,
+            ],
+            'установка контента в production с заданным ограничением' => [
+                ['packages' => [['name' => 'mitisk/yii2-admin']], 'dev' => false],
+                ['mitisk/yii2-admin-content:1.0.*'],
+                true,
+                SelfUpdateService::MODE_INSTALL_CONTENT,
+                '1.0.*',
+            ],
         ];
     }
 
     #[DataProvider('installations')]
-    public function testUpdatePassesInstalledPackagesToComposer(
+    public function testComposerReceivesExpectedPackagesAndOptions(
         array $installed,
         array $extraPackages,
         bool $noDev,
         string $mode = SelfUpdateService::MODE_UPDATE,
+        ?string $contentConstraint = null,
     ): void
     {
         $runtime = Yii::getAlias('@runtime');
@@ -66,11 +80,22 @@ final class SelfUpdatePackagesTest extends TestCase
             Yii::setAlias('@vendor', $project . '/vendor');
             Yii::setAlias('@runtime', $project . '/runtime');
             file_put_contents($project . '/vendor/composer/installed.json', json_encode($installed, JSON_THROW_ON_ERROR));
+            if ($contentConstraint !== null) {
+                file_put_contents($project . '/composer.json', json_encode([
+                    'require' => [SelfUpdateService::CONTENT_PACKAGE => $contentConstraint],
+                ], JSON_THROW_ON_ERROR));
+            }
             file_put_contents($project . '/composer.phar', <<<'PHP'
                 <?php
                 file_put_contents("composer-args.json", json_encode(array_slice($argv, 1)));
                 if (in_array('--dry-run', $argv, true)) {
                     echo "  - Upgrading mitisk/yii2-admin (1.8.8 => 1.8.9)\n";
+                }
+                if ($argv[1] === 'require') {
+                    $metadata = 'vendor/composer/installed.json';
+                    $installed = json_decode(file_get_contents($metadata), true, flags: JSON_THROW_ON_ERROR);
+                    $installed['packages'][] = ['name' => 'mitisk/yii2-admin-content', 'version' => 'v1.0.0'];
+                    file_put_contents($metadata, json_encode($installed, JSON_THROW_ON_ERROR));
                 }
                 PHP);
             file_put_contents($project . '/yii', <<<'PHP'
@@ -93,12 +118,16 @@ final class SelfUpdatePackagesTest extends TestCase
 
             $lines = [];
             $out = static function (string $line) use (&$lines): void { $lines[] = $line; };
-            self::assertSame(0, $service->run($out, false, $mode));
-            $expected = array_merge(['update', 'mitisk/yii2-admin'], $extraPackages, [
+            $install = $mode === SelfUpdateService::MODE_INSTALL_CONTENT;
+            if ($install) {
+                touch($project . '/fail-finish');
+            }
+            self::assertSame($install ? 7 : 0, $service->run($out, false, $mode));
+            $expected = array_merge($install ? ['require'] : ['update', 'mitisk/yii2-admin'], $extraPackages, [
                 '--with-dependencies', '--no-interaction', '--no-progress', '--prefer-dist', '--optimize-autoloader',
             ]);
             if ($noDev) {
-                $expected[] = '--no-dev';
+                $expected[] = $install ? '--update-no-dev' : '--no-dev';
             }
             if ($mode === SelfUpdateService::MODE_PREVIEW) {
                 array_push($expected, '--dry-run', '--no-scripts', '--no-ansi');
@@ -109,6 +138,15 @@ final class SelfUpdatePackagesTest extends TestCase
                 self::assertContains('mitisk/yii2-admin: 1.8.8 → 1.8.9', $lines);
                 self::assertContains('mitisk/yii2-lightweight-waf: 2.2.0 → 2.2.0', $lines);
                 self::assertFalse($service->getState()['finish_pending']);
+            } elseif ($install) {
+                self::assertSame(['admin/update/finish'], json_decode(file_get_contents($project . '/yii-args.json'), true, flags: JSON_THROW_ON_ERROR));
+                self::assertTrue($service->getState()['finish_pending']);
+                unlink($project . '/fail-finish');
+                unlink($project . '/composer-args.json');
+                self::assertSame(0, $service->run($out, false, $mode));
+                self::assertFileDoesNotExist($project . '/composer-args.json');
+                self::assertFalse($service->getState()['finish_pending']);
+                self::assertContains(SelfUpdateService::CONTENT_PACKAGE, $service->getUpdatePackages());
             } else {
                 self::assertSame(['admin/update/finish'], json_decode(file_get_contents($project . '/yii-args.json'), true, flags: JSON_THROW_ON_ERROR));
                 touch($project . '/fail-finish');

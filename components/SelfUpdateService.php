@@ -31,14 +31,15 @@ use yii\helpers\FileHelper;
 class SelfUpdateService extends Component
 {
     public const PACKAGE = 'mitisk/yii2-admin';
+    public const CONTENT_PACKAGE = 'mitisk/yii2-admin-content';
     private const WAF_PACKAGE = 'mitisk/yii2-lightweight-waf';
-    private const CONTENT_PACKAGE = 'mitisk/yii2-admin-content';
 
     public const PATH_SETTINGS = ['php_path', 'composer_path'];
 
     public const MODE_UPDATE = 'update';
     public const MODE_PREVIEW = 'preview';
     public const MODE_RETRY_FINISH = 'retry-finish';
+    public const MODE_INSTALL_CONTENT = 'install-content';
 
     public const STATUS_IDLE = 'idle';
     public const STATUS_STARTING = 'starting';
@@ -215,12 +216,19 @@ class SelfUpdateService extends Component
      */
     public function getConstraint(): ?string
     {
+        $json = $this->getProjectManifest();
+        $constraint = $json['require'][self::PACKAGE] ?? $json['require-dev'][self::PACKAGE] ?? null;
+        return is_string($constraint) ? $constraint : null;
+    }
+
+    private function getProjectManifest(): array
+    {
         $file = $this->getProjectRoot() . '/composer.json';
         if (!is_file($file)) {
-            return null;
+            return [];
         }
         $json = json_decode((string)file_get_contents($file), true);
-        return $json['require'][self::PACKAGE] ?? $json['require-dev'][self::PACKAGE] ?? null;
+        return is_array($json) ? $json : [];
     }
 
     /** @return array<mixed> Метаданные установленных пакетов Composer 1 или 2. */
@@ -379,12 +387,21 @@ class SelfUpdateService extends Component
 
     private function checksForMode(string $mode): array
     {
+        $checks = $this->checkBackground();
+        if ($mode === self::MODE_INSTALL_CONTENT) {
+            $checks[] = [
+                'key' => 'composer_json_writable',
+                'ok' => is_writable($this->getProjectRoot() . '/composer.json'),
+                'label' => 'Файл composer.json доступен для записи',
+                'hint' => 'Для установки пакета нужен доступ на запись в composer.json.',
+            ];
+        }
         $skip = match ($mode) {
             self::MODE_PREVIEW => ['writable'],
             self::MODE_RETRY_FINISH => ['writable', 'composer', 'composer_json'],
             default => [],
         };
-        return array_filter($this->checkBackground(), static fn ($check) => !in_array($check['key'], $skip, true));
+        return array_filter($checks, static fn ($check) => !in_array($check['key'], $skip, true));
     }
 
     public function canRunInBackground(string $mode = self::MODE_UPDATE): bool
@@ -550,7 +567,7 @@ class SelfUpdateService extends Component
         $php = $this->findPhp();
         $yii = $this->getYiiScript();
         $log = $logDir . '/' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.log';
-        file_put_contents($log, '[' . date('Y-m-d H:i:s') . "] Запуск обновления из админки...\n");
+        file_put_contents($log, '[' . date('Y-m-d H:i:s') . "] Запуск операции из админки...\n");
 
         $env = '';
         foreach ($mode === self::MODE_RETRY_FINISH ? [] : $this->getComposerEnv() as $name => $value) {
@@ -655,12 +672,17 @@ class SelfUpdateService extends Component
             $exit = 1;
         } finally {
             $final = $this->getState();
+            $successMessage = match ($mode) {
+                self::MODE_PREVIEW => 'Проверка обновления завершена. План Composer показан в логе.',
+                self::MODE_INSTALL_CONTENT => 'Пакет контента установлен.',
+                default => 'Обновление завершено.',
+            };
             $this->saveState(array_merge($final, [
                 'status' => $exit === 0 ? self::STATUS_FINISHED : self::STATUS_FAILED,
                 'finished_at' => time(),
                 'exit_code' => $exit,
                 'message' => $exit === 0
-                    ? ($mode === self::MODE_PREVIEW ? 'Проверка обновления завершена. План Composer показан в логе.' : 'Обновление завершено.')
+                    ? $successMessage
                     : ($final['message'] ?: 'Обновление завершилось с ошибкой (код ' . $exit . ').'),
             ]));
             flock($lock, LOCK_UN);
@@ -675,7 +697,7 @@ class SelfUpdateService extends Component
      */
     private function validateMode(string $mode): void
     {
-        if (!in_array($mode, [self::MODE_UPDATE, self::MODE_PREVIEW, self::MODE_RETRY_FINISH], true)) {
+        if (!in_array($mode, [self::MODE_UPDATE, self::MODE_PREVIEW, self::MODE_RETRY_FINISH, self::MODE_INSTALL_CONTENT], true)) {
             throw new \InvalidArgumentException('Неизвестный режим обновления.');
         }
     }
@@ -687,21 +709,33 @@ class SelfUpdateService extends Component
         if ($mode === self::MODE_RETRY_FINISH) {
             return $this->runFinish($out);
         }
-        if ($mode === self::MODE_UPDATE && $this->getYiiScript() === null) {
+        if ($mode !== self::MODE_PREVIEW && $this->getYiiScript() === null) {
             $out('Не найден консольный скрипт yii.');
             return 1;
         }
 
-        $code = $this->runComposer($out, $mode === self::MODE_PREVIEW);
+        $installContent = $mode === self::MODE_INSTALL_CONTENT;
+        if ($installContent && array_key_exists(self::CONTENT_PACKAGE, $this->getInstalledVersions())) {
+            $out('Пакет контента уже установлен.');
+            return $this->getState()['finish_pending'] ? $this->runFinish($out) : 0;
+        }
+
+        $code = $this->runComposer($out, $mode);
         if ($code !== 0 || $mode === self::MODE_PREVIEW) {
             return $code;
+        }
+        if ($installContent && !array_key_exists(self::CONTENT_PACKAGE, $this->getInstalledVersions())) {
+            $message = 'Composer завершил работу, но пакет контента отсутствует в vendor.';
+            $this->updateState(['message' => $message]);
+            $out($message);
+            return 1;
         }
         $this->updateState(['finish_pending' => true]);
         return $this->runFinish($out);
     }
 
     /** @param callable(string): void $out */
-    private function runComposer(callable $out, bool $preview): int
+    private function runComposer(callable $out, string $mode): int
     {
         $root = $this->getProjectRoot();
 
@@ -715,9 +749,19 @@ class SelfUpdateService extends Component
         $constraint = $this->getConstraint();
         $out('Ограничение в composer.json: ' . ($constraint ?? 'не найдено'));
 
-        // 1. composer update
-        $packages = $this->getUpdatePackages();
-        $args = array_merge($composer, ['update'], $packages, [
+        $installContent = $mode === self::MODE_INSTALL_CONTENT;
+        $preview = $mode === self::MODE_PREVIEW;
+        $command = $installContent ? 'require' : 'update';
+        if ($installContent) {
+            $manifest = $this->getProjectManifest();
+            $contentConstraint = $manifest['require'][self::CONTENT_PACKAGE]
+                ?? $manifest['require-dev'][self::CONTENT_PACKAGE] ?? '^1.0';
+            $packages = [self::CONTENT_PACKAGE . ':' . $contentConstraint];
+        } else {
+            $packages = $this->getUpdatePackages();
+        }
+
+        $args = array_merge($composer, [$command], $packages, [
             '--with-dependencies',
             '--no-interaction',
             '--no-progress',
@@ -725,11 +769,11 @@ class SelfUpdateService extends Component
             '--optimize-autoloader',
         ]);
         if ($this->isInstalledWithoutDev()) {
-            $args[] = '--no-dev';
+            $args[] = $installContent ? '--update-no-dev' : '--no-dev';
         }
         if ($preview) {
             array_push($args, '--dry-run', '--no-scripts', '--no-ansi');
-        } else {
+        } elseif (!$installContent) {
             $this->updateState(['finish_pending' => false]);
         }
         $out('');
@@ -746,7 +790,7 @@ class SelfUpdateService extends Component
         } : $out;
         $code = $this->exec($args, $root, $this->getComposerEnv(), $logger);
         if ($code !== 0) {
-            $this->updateState(['message' => 'composer update завершился с кодом ' . $code . '.']);
+            $this->updateState(['message' => 'composer ' . $command . ' завершился с кодом ' . $code . '.']);
         } elseif ($preview) {
             $versions = $this->getInstalledVersions();
             $out('');
