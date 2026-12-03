@@ -259,7 +259,8 @@ $models = $dataProvider->getModels();
     <?php /* ─── Ошибки сайта ─────────────────────────────────────── */ ?>
     <?php if ($canSystem) : ?>
         <section class="lg-pane" data-lg-pane="system" role="tabpanel" hidden
-                 data-url="<?= Url::to(['system-log']) ?>">
+                 data-url="<?= Url::to(['system-log']) ?>"
+                 data-issue-url="<?= Url::to(['issue-status']) ?>">
 
             <div class="lg-summary" data-lg-summary aria-live="polite"></div>
 
@@ -268,6 +269,13 @@ $models = $dataProvider->getModels();
                     <button type="button" class="is-active" data-lg-view="groups" title="Одинаковые записи — одной строкой со счётчиком">Проблемы</button>
                     <button type="button" data-lg-view="list" title="Все записи по порядку, новые сверху">Подряд</button>
                 </div>
+                <select data-lg-issue-filter aria-label="Статус проблемы">
+                    <option value="open">Открытые проблемы</option>
+                    <option value="">Все статусы</option>
+                    <option value="new">Новые</option>
+                    <option value="in_progress">В работе</option>
+                    <option value="resolved">Решённые</option>
+                </select>
                 <select data-lg-level aria-label="Уровень">
                     <option value="">Все уровни</option>
                     <option value="error">Ошибки</option>

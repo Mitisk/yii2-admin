@@ -78,7 +78,7 @@ final class LogParser
             $key = (string) $entry['key'];
             if (!isset($groups[$key])) {
                 $groups[$key] = [
-                    'id' => substr(md5($key), 0, 12),
+                    'id' => self::groupId($key),
                     'level' => $entry['level'],
                     'category' => $entry['category'],
                     'code' => $entry['code'],
@@ -121,6 +121,11 @@ final class LogParser
         usort($groups, static fn (array $a, array $b): int => [$b['last'], $b['count']] <=> [$a['last'], $a['count']]);
 
         return $groups;
+    }
+
+    public static function groupId(string $key): string
+    {
+        return hash('sha256', $key);
     }
 
     /**

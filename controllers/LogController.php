@@ -7,6 +7,7 @@ use Mitisk\Yii2Admin\components\audit\AuditActions;
 use Mitisk\Yii2Admin\components\audit\AuditPresenter;
 use Mitisk\Yii2Admin\components\AuditService;
 use Mitisk\Yii2Admin\components\BaseController;
+use Mitisk\Yii2Admin\components\log\IssueStatus;
 use Mitisk\Yii2Admin\components\log\LogParser;
 use Mitisk\Yii2Admin\components\log\SystemLog;
 use Mitisk\Yii2Admin\models\AdminUser;
@@ -52,7 +53,7 @@ class LogController extends BaseController
                 'rules' => [
                     [
                         'allow' => true,
-                        'actions' => ['system-log'],
+                        'actions' => ['system-log', 'issue-status'],
                         'roles' => ['admin'],
                     ],
                     [
@@ -66,6 +67,7 @@ class LogController extends BaseController
                 'class' => VerbFilter::class,
                 'actions' => [
                     'system-log' => ['GET'],
+                    'issue-status' => ['POST'],
                     'clear-audit' => ['POST'],
                 ],
             ],
@@ -176,16 +178,8 @@ class LogController extends BaseController
         $hideNoise = filter_var($request->get('hide_noise', '0'), FILTER_VALIDATE_BOOLEAN);
         $offset = max(0, (int)$request->get('offset', 0));
 
-        $log = SystemLog::fromApp();
-        $data = $log->read();
         $parser = new LogParser((string)Yii::getAlias('@app'));
-
-        $entries = [];
-        foreach ($data['chunks'] as $chunk) {
-            foreach ($parser->parse($chunk) as $entry) {
-                $entries[] = $entry;
-            }
-        }
+        [$entries, $data] = $this->readLog($parser);
 
         $dayStart = strtotime('today');
         $summary = [
@@ -228,11 +222,15 @@ class LogController extends BaseController
 
         if ($view === 'groups') {
             $groups = $parser->groups($filtered);
+            $statusFilter = $request->get('issue_status', '');
+            $groups = $this->applyIssueStatus($groups, $entries, is_string($statusFilter) ? $statusFilter : '');
             $total = count($groups);
-            $items = array_slice($groups, 0, self::GROUPS_LIMIT);
-            $hasMore = false;
+            $matched = (int)array_sum(array_column($groups, 'count'));
+            $items = array_slice($groups, $offset, self::GROUPS_LIMIT);
+            $hasMore = $offset + self::GROUPS_LIMIT < $total;
         } else {
             $total = count($filtered);
+            $matched = $total;
             $items = array_slice(array_reverse($filtered), $offset, self::LIST_LIMIT);
             $hasMore = $offset + self::LIST_LIMIT < $total;
         }
@@ -241,10 +239,70 @@ class LogController extends BaseController
             'view' => $view,
             'summary' => $summary,
             'total' => $total,
-            'matched' => count($filtered),
+            'matched' => $matched,
             'hasMore' => $hasMore,
             'items' => $this->present($items, $view),
         ];
+    }
+
+    public function actionIssueStatus(): array
+    {
+        $response = Yii::$app->response;
+        $response->format = Response::FORMAT_JSON;
+        $request = Yii::$app->request;
+        $id = $request->post('id');
+        $status = $request->post('status');
+        $revision = $request->post('revision');
+        if (!is_string($id) || !preg_match('/\A[a-f0-9]{64}\z/', $id)
+            || !is_string($status) || !isset(IssueStatus::LABELS[$status]) || !is_string($revision)
+        ) {
+            $response->statusCode = 400;
+            return ['ok' => false, 'message' => 'Неверный статус или идентификатор проблемы.'];
+        }
+
+        [$entries] = $this->readLog(new LogParser((string)Yii::getAlias('@app')));
+        $issues = new IssueStatus();
+        $latest = $issues->latestOccurrences($entries, [$id])[$id] ?? null;
+        if ($latest === null || implode(':', $latest) !== $revision) {
+            $response->statusCode = 409;
+            return ['ok' => false, 'message' => 'Состав группы изменился. Обновите журнал и проверьте последние случаи.'];
+        }
+        $issues->save($id, $status, $latest);
+        return ['ok' => true];
+    }
+
+    /** @return array{0: array, 1: array} */
+    private function readLog(LogParser $parser): array
+    {
+        $data = SystemLog::fromApp()->read();
+        $entries = [];
+        foreach ($data['chunks'] as $chunk) {
+            foreach ($parser->parse($chunk) as $entry) {
+                $entries[] = $entry;
+            }
+        }
+        return [$entries, $data];
+    }
+
+    private function applyIssueStatus(array $groups, array $entries, string $filter): array
+    {
+        $ids = array_column($groups, 'id');
+        $issues = new IssueStatus();
+        $statuses = $issues->find($ids);
+        $latest = $issues->latestOccurrences($entries, $ids);
+        $result = [];
+        foreach ($groups as $group) {
+            $id = $group['id'];
+            $group += $issues->describe($statuses[$id] ?? null, $latest[$id]);
+            if ($filter === 'open' && $group['status'] === IssueStatus::RESOLVED) {
+                continue;
+            }
+            if (isset(IssueStatus::LABELS[$filter]) && $group['status'] !== $filter) {
+                continue;
+            }
+            $result[] = $group;
+        }
+        return $result;
     }
 
     /**
@@ -379,6 +437,9 @@ class LogController extends BaseController
             if ($view === 'groups') {
                 $row += [
                     'id' => $item['id'],
+                    'status' => $item['status'],
+                    'reopened' => $item['reopened'],
+                    'revision' => $item['revision'],
                     'count' => $item['count'],
                     'today' => $item['today'],
                     'last' => $this->when((int)$item['last']),

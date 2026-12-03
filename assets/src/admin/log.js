@@ -59,6 +59,7 @@
     var countBox = systemPane.querySelector('[data-lg-count]');
     var moreButton = systemPane.querySelector('[data-lg-more]');
     var levelSelect = systemPane.querySelector('[data-lg-level]');
+    var issueFilter = systemPane.querySelector('[data-lg-issue-filter]');
     var searchInput = systemPane.querySelector('[data-lg-search]');
     var noiseBox = systemPane.querySelector('[data-lg-noise]');
     var refreshButton = systemPane.querySelector('[data-lg-refresh]');
@@ -71,6 +72,12 @@
         request: 0
     };
     noiseBox.checked = recall('noise') === '1';
+
+    var ISSUE_STATUSES = {
+        new: 'Новая',
+        in_progress: 'В работе',
+        resolved: 'Решена'
+    };
 
     var LEVELS = {
         error: 'Ошибка',
@@ -98,6 +105,7 @@
 
     function setView(view) {
         state.view = view;
+        issueFilter.hidden = view !== 'groups';
         Array.prototype.forEach.call(viewButtons, function (button) {
             button.classList.toggle('is-active', button.getAttribute('data-lg-view') === view);
         });
@@ -155,15 +163,25 @@
         }).join('');
         var when = '<span class="lg-prob__when">' + esc(item.last)
             + (item.count > 1 ? '<small>первая ' + esc(item.first) + '</small>' : '') + '</span>';
+        var status = ISSUE_STATUSES[item.status] || ISSUE_STATUSES.new;
+        var options = Object.keys(ISSUE_STATUSES).map(function (value) {
+            return '<option value="' + value + '"' + (value === item.status ? ' selected' : '') + '>'
+                + ISSUE_STATUSES[value] + '</option>';
+        }).join('');
 
         return '<details class="lg-prob lg-prob--' + tone(item) + '"><summary>'
             + '<span class="lg-count-badge" title="Сколько раз повторилась">×' + esc(item.count) + '</span>'
-            + '<span class="lg-prob__text">' + head(item) + '</span>' + when
+            + '<span class="lg-prob__text">' + head(item)
+            + '<span class="lg-prob__sub">' + status + (item.reopened ? ' · повторилась после решения' : '') + '</span></span>' + when
             + '<i class="icon-chevron-down" aria-hidden="true"></i></summary>'
             + '<div class="lg-body">'
             + '<p class="lg-note">' + esc(LEVELS[item.level] || item.level)
             + (item.today ? ' · сегодня ' + plural(item.today, 'раз', 'раза', 'раз') : ' · сегодня не повторялась')
             + (item.category ? ' · категория ' + esc(item.category) : '') + '</p>'
+            + '<form class="lg-toolbar" data-lg-issue><input type="hidden" name="id" value="' + esc(item.id) + '">'
+            + '<input type="hidden" name="revision" value="' + esc(item.revision) + '">'
+            + '<label>Статус <select name="status">' + options + '</select></label>'
+            + '<button type="submit" class="lg-btn lg-btn--small">Сохранить</button> <span role="status"></span></form>'
             + '<table class="lg-cases"><caption>Последние случаи</caption><thead><tr><th>Когда</th><th>Пользователь</th><th>IP</th><th>Страница</th></tr></thead><tbody>'
             + cases + '</tbody></table>'
             + stack(item) + '</div></details>';
@@ -229,6 +247,7 @@
             'view=' + state.view,
             'level=' + encodeURIComponent(levelSelect.value),
             'search=' + encodeURIComponent(searchInput.value.trim()),
+            'issue_status=' + encodeURIComponent(state.view === 'groups' ? issueFilter.value : ''),
             'hide_noise=' + (noiseBox.checked ? '1' : '0'),
             'offset=' + state.offset
         ].join('&');
@@ -251,7 +270,8 @@
             if (request !== state.request) {
                 return;
             }
-            var filtered = levelSelect.value !== '' || searchInput.value.trim() !== '' || noiseBox.checked;
+            var filtered = levelSelect.value !== '' || searchInput.value.trim() !== '' || noiseBox.checked
+                || (state.view === 'groups' && issueFilter.value !== '');
             var html = data.items.map(state.view === 'groups' ? groupRow : listRow).join('');
 
             renderSummary(data.summary);
@@ -295,6 +315,7 @@
     });
 
     levelSelect.addEventListener('change', function () { load(true); });
+    issueFilter.addEventListener('change', function () { load(true); });
     noiseBox.addEventListener('change', function () {
         remember('noise', noiseBox.checked ? '1' : '0');
         load(true);
@@ -313,6 +334,36 @@
             clearTimeout(searchTimer);
             load(true);
         }
+    });
+
+    list.addEventListener('submit', function (event) {
+        var form = event.target;
+        if (!form.matches('[data-lg-issue]')) {
+            return;
+        }
+        event.preventDefault();
+        var button = form.querySelector('button');
+        var message = form.querySelector('[role="status"]');
+        var data = new FormData(form);
+        data.append(yii.getCsrfParam(), yii.getCsrfToken());
+        button.disabled = true;
+        message.textContent = '';
+        fetch(systemPane.getAttribute('data-issue-url'), {
+            method: 'POST',
+            body: data,
+            credentials: 'same-origin',
+            headers: {'X-Requested-With': 'XMLHttpRequest'}
+        }).then(function (response) {
+            return response.json();
+        }).then(function (result) {
+            if (!result.ok) {
+                throw new Error(result.message || 'Не удалось сохранить статус.');
+            }
+            load(true);
+        }).catch(function (error) {
+            message.textContent = error.message || 'Не удалось сохранить статус.';
+            button.disabled = false;
+        });
     });
 
     list.addEventListener('click', function (event) {
