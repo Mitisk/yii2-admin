@@ -1,17 +1,18 @@
 <?php
-/**
- * Пакет WAF установлен, но его версия не умеет управляться из админки.
- *
- * @var yii\web\View $this
- */
+
+use Mitisk\Yii2Admin\assets\WafAsset;
+
+/** @var yii\web\View $this */
+WafAsset::register($this);
 ?>
-<div class="wg-box">
-    <div class="block-warning type-main w-full">
-        <i class="icon-alert-octagon"></i>
-        <div class="body-title-2">
-            В проекте стоит старая версия пакета mitisk/yii2-lightweight-waf. Управление из админки появилось
-            в версии 2.1 — обновите пакет: <code>composer update mitisk/yii2-lightweight-waf</code>.
-            До обновления WAF работает по настройкам из <code>web/index.php</code>, как раньше.
+
+<div class="waf">
+    <div class="waf-alert">
+        <i class="fas fa-exclamation-circle" aria-hidden="true"></i>
+        <div>
+            <strong>Обновите WAF до версии 2.1 или новее</strong>
+            <p>Текущая версия использует настройки из <code>web/index.php</code>.</p>
+            <code class="waf-code-line">composer update mitisk/yii2-lightweight-waf</code>
         </div>
     </div>
 </div>

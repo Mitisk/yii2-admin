@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mitisk\Yii2Admin\controllers;
 
+use Mitisk\Waf\Firewall;
 use Mitisk\Waf\IpTools;
 use Mitisk\Waf\SettingsException;
 use Mitisk\Waf\WafControl;
@@ -29,6 +30,17 @@ class WafController extends BaseController
         'not_found' => 'Повторные 404',
         'manual' => 'Вручную',
         'legacy' => 'Из прежнего списка',
+    ];
+    private const EVENT_ACTIONS = [
+        'ban' => ['Заблокирован', 'danger'],
+        'manual_ban' => ['Заблокирован вручную', 'danger'],
+        'observe' => ['Замечен в режиме наблюдения', 'notice'],
+        'skip' => ['Пропущен без блокировки', 'neutral'],
+        'captcha_ok' => ['Прошёл каптчу', 'success'],
+        'captcha_fail' => ['Не прошёл каптчу', 'notice'],
+        'unban' => ['Разблокирован', 'success'],
+        'unban_all' => ['Сняты блокировки', 'success'],
+        'trim' => ['Удалены старые блокировки', 'neutral'],
     ];
 
     /**
@@ -77,6 +89,9 @@ class WafController extends BaseController
      */
     public function actionIndex(): string
     {
+        $request = Yii::$app->request;
+        $postTab = $request->isPost ? $request->post('tab') : null;
+        $postTab = in_array($postTab, ['settings', 'events'], true) ? $postTab : null;
         $this->view->title = 'Защита от сканеров';
         $this->view->params['breadcrumbs'][] = 'Защита';
 
@@ -86,17 +101,15 @@ class WafController extends BaseController
 
         $control = WafBridge::control();
         $config = WafBridge::config();
-        $checkUri = trim((string)Yii::$app->request->get('check', ''));
+        $checkUri = $this->readText('check', 2048, $postTab === 'settings');
 
         // WAF 2.2+: счётчик без чтения файлов и список по страницам; старее — первые LIST_LIMIT записей
         $bulk = WafControl::API >= 2;
-        $request = Yii::$app->request;
-        $ip = $request->get('blockIp', '');
-        $ip = is_string($ip) ? substr(trim($ip), 0, 64) : '';
-        $reason = $request->get('blockReason', '');
-        $reason = is_string($reason) && isset(self::BLOCK_REASONS[$reason]) ? $reason : '';
-        $filter = ['blockIp' => $ip, 'blockReason' => $reason];
+        $filter = $this->blockFilter();
+        $ip = $filter['blockIp'];
+        $reason = $filter['blockReason'];
         $filterActive = $ip !== '' || $reason !== '';
+        $requestedPage = $this->requestedBlocksPage();
 
         $blocksPage = 1;
         $blocksPages = 1;
@@ -106,13 +119,13 @@ class WafController extends BaseController
             $matches = $this->filterBlocks($all, $ip, $reason);
             $blocksMatched = count($matches);
             $blocksPages = max(1, (int)ceil($blocksMatched / self::BLOCKS_PER_PAGE));
-            $blocksPage = min($blocksPages, max(1, (int)$request->get('blocksPage', 1)));
+            $blocksPage = min($blocksPages, $requestedPage);
             $blocks = array_slice($matches, ($blocksPage - 1) * self::BLOCKS_PER_PAGE, self::BLOCKS_PER_PAGE);
         } elseif ($bulk) {
             $blocksTotal = $control->blocksCount();
             $blocksMatched = $blocksTotal;
             $blocksPages = max(1, (int)ceil($blocksTotal / self::BLOCKS_PER_PAGE));
-            $blocksPage = min($blocksPages, max(1, (int)Yii::$app->request->get('blocksPage', 1)));
+            $blocksPage = min($blocksPages, $requestedPage);
             $blocks = $control->blocksPage(self::BLOCKS_PER_PAGE, ($blocksPage - 1) * self::BLOCKS_PER_PAGE);
         } else {
             $all = $control->blocks();
@@ -121,7 +134,24 @@ class WafController extends BaseController
             $blocks = array_slice($all, 0, self::LIST_LIMIT);
         }
 
+        $eventQuery = $this->readText('eventQuery', 300, $postTab === 'events');
+        $eventAction = $this->readText('eventAction', 24, $postTab === 'events');
+        $eventAction = isset(self::EVENT_ACTIONS[$eventAction]) ? $eventAction : '';
+        $allEvents = $control->events(self::LIST_LIMIT);
+        $events = $this->filterEvents($allEvents, $eventQuery, $eventAction);
+
+        $tab = $postTab ?? $this->readText('tab', 10);
+        if (!in_array($tab, ['settings', 'blocks', 'events'], true)) {
+            $tab = match (true) {
+                $checkUri !== '' => 'settings',
+                $eventQuery !== '' || $eventAction !== '' => 'events',
+                $filterActive || $requestedPage > 1 => 'blocks',
+                default => 'settings',
+            };
+        }
+
         return $this->render('index', [
+            'tab' => $tab,
             'bulk' => $bulk,
             'blocksPage' => $blocksPage,
             'blocksPages' => $blocksPages,
@@ -135,16 +165,71 @@ class WafController extends BaseController
             'blockReasons' => self::BLOCK_REASONS,
             'blockFilter' => $filter,
             'blockFilterActive' => $filterActive,
-            'events' => $control->events(self::LIST_LIMIT),
+            'events' => $events,
+            'eventsTotal' => count($allEvents),
+            'eventActions' => self::EVENT_ACTIONS,
+            'eventFilter' => ['eventQuery' => $eventQuery, 'eventAction' => $eventAction],
             'stats' => $control->stats(7),
             'myIp' => WafBridge::clientIp(),
             'untrustedProxy' => WafBridge::untrustedProxy(),
             'checkUri' => $checkUri,
-            'checkPattern' => $checkUri === '' ? null : $control->check($checkUri, [
-                'badPatterns' => $config->basePatterns,
-                'matchQuery' => $config->matchQuery,
-            ]),
+            'checkPattern' => $checkUri === '' ? null : (new Firewall($config))->matchPattern($checkUri),
         ]);
+    }
+
+    private function readText(string $key, int $length, bool $post = false): string
+    {
+        $request = Yii::$app->request;
+        $value = $post ? $request->post($key, '') : $request->get($key, '');
+        return is_string($value) ? mb_substr(trim($value), 0, $length) : '';
+    }
+
+    /** @return array{blockIp: string, blockReason: string} */
+    private function blockFilter(): array
+    {
+        $reason = $this->readText('blockReason', 24);
+        return [
+            'blockIp' => $this->readText('blockIp', 64),
+            'blockReason' => isset(self::BLOCK_REASONS[$reason]) ? $reason : '',
+        ];
+    }
+
+    private function backToBlocks(): Response
+    {
+        $query = array_filter($this->blockFilter(), static fn (string $value): bool => $value !== '');
+        $page = $this->requestedBlocksPage();
+        if ($page > 1) {
+            $query['blocksPage'] = $page;
+        }
+        return $this->redirect(['index', 'tab' => 'blocks', '#' => 'waf-tabs'] + $query);
+    }
+
+    private function requestedBlocksPage(): int
+    {
+        $page = Yii::$app->request->get('blocksPage', 1);
+        return is_string($page) || is_int($page) ? max(1, (int)$page) : 1;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $events
+     * @return array<int, array<string, mixed>>
+     */
+    private function filterEvents(array $events, string $query, string $action): array
+    {
+        return array_filter($events, static function (array $event) use ($query, $action): bool {
+            if ($action !== '' && ($event['action'] ?? '') !== $action) {
+                return false;
+            }
+            if ($query === '') {
+                return true;
+            }
+            foreach (['ip', 'uri', 'pattern', 'note'] as $field) {
+                if (mb_stripos((string)($event[$field] ?? ''), $query) !== false) {
+                    return true;
+                }
+            }
+            return false;
+        });
     }
 
     /**
@@ -227,7 +312,7 @@ class WafController extends BaseController
             Yii::$app->session->setFlash('error', 'Адрес не заблокирован: папка хранилища WAF недоступна для записи.');
         }
 
-        return $this->redirect(['index', '#' => 'blocks']);
+        return $this->backToBlocks();
     }
 
     /**
@@ -242,7 +327,7 @@ class WafController extends BaseController
             Yii::$app->session->setFlash('error', 'Такой блокировки уже нет.');
         }
 
-        return $this->redirect(['index', '#' => 'blocks']);
+        return $this->backToBlocks();
     }
 
     /**
@@ -253,7 +338,8 @@ class WafController extends BaseController
         $ip = trim((string)Yii::$app->request->post('ip', ''));
         $control = WafBridge::control();
         $settings = $control->settings();
-        $settings['allowIps'] = array_values(array_unique(array_merge($settings['allowIps'] ?? [], [$ip])));
+        $allowIps = $settings['allowIps'] ?? WafBridge::config()->allowIps;
+        $settings['allowIps'] = array_values(array_unique(array_merge($allowIps, [$ip])));
 
         try {
             WafBridge::save($settings, $this->safePaths());
@@ -266,7 +352,7 @@ class WafController extends BaseController
             Yii::$app->session->setFlash('error', 'Адрес не добавлен: папка хранилища WAF недоступна для записи.');
         }
 
-        return $this->redirect(['index']);
+        return $this->backToBlocks();
     }
 
     /**
@@ -276,14 +362,14 @@ class WafController extends BaseController
     {
         if (!WafBridge::isSupported() || WafControl::API < 2) {
             Yii::$app->session->setFlash('error', 'Обновите mitisk/yii2-lightweight-waf до версии 2.2: в установленной снять все блокировки разом нельзя.');
-            return $this->redirect(['index', '#' => 'blocks']);
+            return $this->backToBlocks();
         }
 
         $withManual = filter_var(Yii::$app->request->post('manual'), FILTER_VALIDATE_BOOLEAN);
         $removed = WafBridge::control()->unblockAll(!$withManual);
         Yii::$app->session->setFlash('success', 'Снято блокировок: ' . $removed . ($withManual ? '.' : '. Поставленные вручную оставлены.'));
 
-        return $this->redirect(['index', '#' => 'blocks']);
+        return $this->backToBlocks();
     }
 
     /**
@@ -299,6 +385,11 @@ class WafController extends BaseController
             if (array_key_exists($key, $form)) {
                 $settings[$key] = $form[$key];
             }
+        }
+        $mode = $form['mode'] ?? null;
+        if (in_array($mode, ['enabled', 'observe', 'disabled'], true)) {
+            $settings['enabled'] = $mode !== 'disabled';
+            $settings['observeOnly'] = $mode === 'observe';
         }
         foreach (['extraPatterns', 'allowIps', 'recaptchaSiteKey', 'recaptchaSecret', 'captchaMaxAttempts'] as $key) {
             if (array_key_exists($key, $form)) {

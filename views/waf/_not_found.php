@@ -8,12 +8,12 @@ if (!is_array($details)) {
 }
 $paths = $details['paths'];
 ?>
-<details class="mt-2">
+<details class="waf-path-details">
     <summary>Уникальных путей: <?= (int)$details['count'] ?> за окно в <?= (int)$details['window'] ?> сек.</summary>
     <?php if (count($paths) < $details['count']) : ?>
         <small>Последние пути (<?= count($paths) ?> из <?= (int)$details['count'] ?>)</small>
     <?php endif; ?>
-    <ul class="mb-0">
+    <ul>
         <?php foreach ($paths as $path) : ?>
             <li><code><?= Html::encode($path) ?></code></li>
         <?php endforeach; ?>

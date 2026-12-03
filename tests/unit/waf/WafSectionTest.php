@@ -189,6 +189,45 @@ final class WafSectionTest extends TestCase
         self::assertStringContainsString('<code>/missing-a</code>', $html);
     }
 
+    public function testJournalSearchOpensTheJournalTabOnTheServer(): void
+    {
+        $this->loginAs(self::ADMIN_ID);
+        $storage = new \Mitisk\Waf\Storage($this->storageDir);
+        $storage->appendEvent(['time' => time(), 'action' => 'observe', 'uri' => '/missing/observed/example']);
+        $storage->appendEvent(['time' => time(), 'action' => 'ban', 'uri' => '/missing/blocked/example']);
+
+        $html = (string) $this->runAction('admin/waf/index', [], [
+            'tab' => 'events', 'eventQuery' => '/missing', 'eventAction' => 'observe',
+        ]);
+        self::assertStringContainsString('<code class="waf-code-line">/missing/observed/example</code>', $html);
+        self::assertStringNotContainsString('/missing/blocked/example', $html);
+        self::assertMatchesRegularExpression('/data-waf-pane="events"[^>]+(?<!hidden)>/', $html);
+        self::assertMatchesRegularExpression('/data-waf-pane="blocks"[^>]+hidden>/', $html);
+    }
+
+    public function testPathCheckerPostsToTheSettingsTabWithoutPuttingThePathInLinks(): void
+    {
+        $this->loginAs(self::ADMIN_ID);
+        $html = (string) $this->runAction('admin/waf/index', [], ['tab' => 'settings', 'check' => '/.env']);
+
+        self::assertStringContainsString('Совпадение: <code>/.env</code>', $html);
+        self::assertStringNotContainsString('check=/.env', $html);
+        self::assertStringNotContainsString('check=%2F.env', $html);
+    }
+
+    public function testModeSelectionPreservesShortBlockDuration(): void
+    {
+        $this->loginAs(self::ADMIN_ID);
+        $this->runAction('admin/waf/save', [], ['Waf' => ['mode' => 'observe', 'blockHours' => '0.016667']]);
+        $saved = $this->control()->settings();
+        self::assertTrue($saved['enabled']);
+        self::assertTrue($saved['observeOnly']);
+        self::assertSame(60, $saved['blockDuration']);
+
+        $this->runAction('admin/waf/save', [], ['Waf' => ['mode' => 'disabled']]);
+        self::assertFalse($this->control()->settings()['enabled']);
+    }
+
     public function testInvalidSettingsAreNotSaved(): void
     {
         $this->loginAs(self::ADMIN_ID);
