@@ -266,7 +266,7 @@ class DefaultController extends BaseController
         $constraint = $service->getConstraint();
 
         return $this->render('update', [
-            'service' => $service,
+            'packages' => $service->getUpdatePackages(),
             'currentVersion' => Module::VERSION,
             'latestVersion' => $latest,
             'hasNewVersion' => $latest && version_compare($latest, Module::VERSION, '>'),

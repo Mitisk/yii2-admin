@@ -156,9 +156,11 @@ php yii migrate --migrationPath=@vendor/mitisk/yii2-admin/migrations --interacti
 - Состояние хранится в настройке `HIDDEN.admin_update_state` (JSON), лог — в
   `@runtime/admin-update/*.log` веб-приложения. Незавершённое обновление старше
   30 минут или с мёртвым процессом помечается как `failed`.
-- Composer обновляет пакет только в пределах ограничения из `composer.json`
-  проекта; на новую мажорную версию переходят, меняя ограничение вручную.
-- Пути можно задать явно: настройки `GENERAL.composer_path`, `GENERAL.php_path`.
+- Composer обновляет админку и установленный `mitisk/yii2-lightweight-waf` одной командой
+  в пределах ограничений из `composer.json` проекта. Список пакетов берётся из
+  `vendor/composer/installed.json`.
+- Роль `superAdminRole` может задать пути к PHP CLI и Composer в «Настройки → Основные»
+  (`GENERAL.php_path`, `GENERAL.composer_path`). Для пустых полей действует автопоиск.
 - На время замены файлов (несколько секунд) админка может отдавать 500 — это
   нормально, страница обновления продолжает опрос.
 - Первый переход на версию с этой функцией (1.6.0) делается вручную:

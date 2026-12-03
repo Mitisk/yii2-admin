@@ -17,6 +17,7 @@ declare(strict_types=1);
 namespace Mitisk\Yii2Admin\controllers;
 
 use Mitisk\Yii2Admin\components\BaseController;
+use Mitisk\Yii2Admin\components\SelfUpdateService;
 use Mitisk\Yii2Admin\models\AdminModel;
 use Mitisk\Yii2Admin\models\EmailTemplate;
 use Mitisk\Yii2Admin\models\SettingsBlock;
@@ -117,9 +118,11 @@ class SettingsController extends BaseController
     {
         $modelName = Yii::$app->request->get('modelName');
 
-        $settings = Settings::find()
-            ->orderBy(['model_name' => SORT_ASC, 'id' => SORT_ASC])
-            ->all();
+        $query = Settings::find()->orderBy(['model_name' => SORT_ASC, 'id' => SORT_ASC]);
+        if (!Yii::$app->user->can('superAdminRole')) {
+            $query->andWhere(['not', ['model_name' => 'GENERAL', 'attribute' => SelfUpdateService::PATH_SETTINGS]]);
+        }
+        $settings = $query->all();
 
         $modelsNames = ArrayHelper::map(
             AdminModel::find()
@@ -364,6 +367,13 @@ class SettingsController extends BaseController
 
         if (!in_array($type, self::ALLOWED_SETTING_TYPES, true)) {
             return ['ok' => false, 'error' => 'Недопустимый тип настройки.'];
+        }
+
+        if (strcasecmp($modelName, 'GENERAL') === 0
+            && in_array(strtolower($attribute), SelfUpdateService::PATH_SETTINGS, true)
+            && !Yii::$app->user->can('superAdminRole')
+        ) {
+            return ['ok' => false, 'error' => 'Пути для обновления может менять только суперадминистратор.'];
         }
 
         if (Settings::find()->where(['model_name' => $modelName, 'attribute' => $attribute])->exists()) {

@@ -3,7 +3,7 @@
  * Страница самообновления модуля.
  *
  * @var yii\web\View                                   $this
- * @var \Mitisk\Yii2Admin\components\SelfUpdateService $service
+ * @var string[]                                       $packages
  * @var string                                         $currentVersion
  * @var string|null                                    $latestVersion
  * @var bool                                           $hasNewVersion
@@ -87,6 +87,9 @@ $cronLine = '0 4 * * * ' . $manualCmd . ' >> ' . dirname($yiiScript) . '/runtime
         <?php endforeach; ?>
     </ul>
 
+    <p class="body-text mt-20 mb-10">Пакеты для обновления: <code><?= Html::encode(implode(', ', $packages)) ?></code></p>
+    <?= Html::a('Настроить пути к PHP и Composer', ['/admin/settings/index', 'tab' => 'GENERAL', '#' => 'update-paths']) ?>
+
     <div class="flex items-center gap10 mt-20 flex-wrap">
         <button type="button" id="btn-update-start" class="tf-button w208"
                 <?= ($canRun && !$isRunning) ? '' : 'disabled' ?>>
@@ -123,7 +126,7 @@ $cronLine = '0 4 * * * ' . $manualCmd . ' >> ' . dirname($yiiScript) . '/runtime
 
 <div class="wg-box mb-20">
     <h4 class="mb-16">Ручной запуск и cron</h4>
-    <p class="body-text mb-10">Команда делает то же самое, что кнопка выше: composer update пакета, миграции, очистка кэша, запись версии.</p>
+    <p class="body-text mb-10">Команда обновляет указанные выше пакеты, применяет миграции, очищает кэш и записывает версию админки.</p>
     <pre class="mb-16" style="background:#f1f5f9;padding:12px 16px;border-radius:8px;font-size:13px;overflow:auto;"><?= Html::encode($manualCmd) ?></pre>
 
     <p class="body-text mb-10">Чтобы обновляться автоматически (например, каждую ночь в 4:00), добавьте в crontab пользователя-владельца файлов проекта:</p>

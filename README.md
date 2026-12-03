@@ -430,7 +430,7 @@ use yii\widgets\Breadcrumbs;
 Команды:
 
 ```bash
-php yii admin/update          # composer update mitisk/yii2-admin + миграции + очистка кэша + запись версии
+php yii admin/update          # обновить админку и установленный WAF, применить миграции
 php yii admin/update/check    # показать, что найдено в окружении, без обновления
 ```
 
@@ -440,13 +440,13 @@ php yii admin/update/check    # показать, что найдено в ок�
 0 4 * * * /usr/bin/php /path/to/project/yii admin/update >> /path/to/project/runtime/admin-update.log 2>&1
 ```
 
-Что делает `admin/update`: `composer update mitisk/yii2-admin --with-dependencies --optimize-autoloader`
-(с `--no-dev`, если vendor был установлен без dev-зависимостей), затем в новом процессе применяет
-миграции модуля, очищает кэш и сохраняет версию. Composer обновляет пакет только в пределах
-ограничения из `composer.json` проекта (например `^1.5`); переход на новую мажорную версию — вручную.
+Команда `admin/update` обновляет `mitisk/yii2-admin` и, если установлен, `mitisk/yii2-lightweight-waf`
+одним вызовом Composer. Она сохраняет режим `--no-dev`, если vendor был установлен без dev-зависимостей,
+затем в новом процессе применяет миграции модуля, очищает кэш и сохраняет версию админки.
+Composer соблюдает ограничения версий из `composer.json` проекта.
 
 Если composer или PHP CLI не находятся автоматически, укажите пути в
-«Настройки → Основные» (`composer_path`, `php_path`).
+«Настройки → Основные» (`composer_path`, `php_path`). Поля доступны роли `superAdminRole`.
 
 ---
 

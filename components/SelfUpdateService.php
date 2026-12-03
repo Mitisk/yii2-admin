@@ -30,6 +30,9 @@ use yii\helpers\FileHelper;
 class SelfUpdateService extends Component
 {
     public const PACKAGE = 'mitisk/yii2-admin';
+    private const WAF_PACKAGE = 'mitisk/yii2-lightweight-waf';
+
+    public const PATH_SETTINGS = ['php_path', 'composer_path'];
 
     public const STATUS_IDLE = 'idle';
     public const STATUS_STARTING = 'starting';
@@ -203,17 +206,35 @@ class SelfUpdateService extends Component
         return $json['require'][self::PACKAGE] ?? $json['require-dev'][self::PACKAGE] ?? null;
     }
 
+    /** @return array<mixed> Метаданные установленных пакетов Composer 1 или 2. */
+    private function getInstalledMetadata(): array
+    {
+        $file = Yii::getAlias('@vendor') . '/composer/installed.json';
+        if (!is_file($file)) {
+            return [];
+        }
+        $metadata = json_decode((string)file_get_contents($file), true);
+        return is_array($metadata) ? $metadata : [];
+    }
+
+    /** @return string[] Пакеты, которые Composer обновляет вместе с админкой. */
+    public function getUpdatePackages(): array
+    {
+        $metadata = $this->getInstalledMetadata();
+        $installed = $metadata['packages'] ?? $metadata;
+        if (is_array($installed) && in_array(self::WAF_PACKAGE, array_column($installed, 'name'), true)) {
+            return [self::PACKAGE, self::WAF_PACKAGE];
+        }
+
+        return [self::PACKAGE];
+    }
+
     /**
      * Был ли vendor установлен без dev-зависимостей (composer 2 пишет это в installed.json).
      */
     public function isInstalledWithoutDev(): bool
     {
-        $file = Yii::getAlias('@vendor') . '/composer/installed.json';
-        if (!is_file($file)) {
-            return false;
-        }
-        $json = json_decode((string)file_get_contents($file), true);
-        return isset($json['dev']) && $json['dev'] === false;
+        return ($this->getInstalledMetadata()['dev'] ?? null) === false;
     }
 
     /**
@@ -272,14 +293,14 @@ class SelfUpdateService extends Component
             'key' => 'php',
             'ok' => $php !== null,
             'label' => 'PHP CLI найден' . ($php ? ': ' . $php : ''),
-            'hint' => 'Укажите путь к PHP CLI в настройке GENERAL → php_path.',
+            'hint' => 'Укажите «Путь к PHP CLI» в разделе «Настройки → Основные».',
         ];
         $composer = $this->findComposer();
         $checks[] = [
             'key' => 'composer',
             'ok' => $composer !== null,
             'label' => 'Composer найден' . ($composer ? ': ' . implode(' ', $composer) : ''),
-            'hint' => 'Укажите путь к composer или composer.phar в настройке GENERAL → composer_path.',
+            'hint' => 'Укажите путь к composer или composer.phar в разделе «Настройки → Основные».',
         ];
         $yii = $this->getYiiScript();
         $checks[] = [
@@ -571,8 +592,9 @@ class SelfUpdateService extends Component
 
         $composer = $this->findComposer();
         if ($composer === null) {
-            $this->updateState(['message' => 'Composer не найден. Укажите путь в настройке GENERAL → composer_path.']);
-            $out('Composer не найден. Укажите путь в настройке GENERAL → composer_path.');
+            $message = 'Composer не найден. Укажите путь в разделе «Настройки → Основные».';
+            $this->updateState(['message' => $message]);
+            $out($message);
             return 1;
         }
         $php = $this->findPhp() ?: PHP_BINARY;
@@ -586,8 +608,7 @@ class SelfUpdateService extends Component
         $out('Ограничение в composer.json: ' . ($constraint ?? 'не найдено'));
 
         // 1. composer update
-        $args = array_merge($composer, [
-            'update', self::PACKAGE,
+        $args = array_merge($composer, ['update'], $this->getUpdatePackages(), [
             '--with-dependencies',
             '--no-interaction',
             '--no-progress',

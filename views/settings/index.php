@@ -1,4 +1,5 @@
 <?php
+use Mitisk\Yii2Admin\components\SelfUpdateService;
 use yii\widgets\ActiveForm;
 use yii\helpers\Html;
 use yii\helpers\ArrayHelper;
@@ -121,6 +122,16 @@ ob_start(); ?>
                     Время UTC: <b><?= (new DateTime('now', new DateTimeZone('UTC')))->format('H:i') ?></b>
                 </div>
             </fieldset>
+
+            <?php $updatePaths = array_filter($settings, static fn($setting) =>
+                $setting->model_name === 'GENERAL' && in_array($setting->attribute, SelfUpdateService::PATH_SETTINGS, true)
+            ); ?>
+            <?php if ($updatePaths) : ?>
+                <h5 class="mb-10" id="update-paths">Обновление админки</h5>
+                <?php foreach ($updatePaths as $setting) : ?>
+                    <?= $this->render('_field', ['setting' => $setting, 'modelName' => 'GENERAL', 'emailTemplates' => $emailTemplates]) ?>
+                <?php endforeach; ?>
+            <?php endif; ?>
 
             <script>
                 // Проверка на существование переменной, чтобы не сломать JS
