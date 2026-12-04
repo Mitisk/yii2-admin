@@ -6,7 +6,7 @@ use yii\widgets\DetailView;
 /* @var $model \Mitisk\Yii2Admin\core\models\AdminModel */
 
 $this->title = $model->getName();
-$this->params['breadcrumbs'][] = ['label' => $model->getComponentName(), 'url' => ['index', 'page-alias' => $model->component->alias]];
+$this->params['breadcrumbs'][] = ['label' => $model->getComponentName(), 'url' => $model->getUrls('index')];
 $this->params['breadcrumbs'][] = $this->title;
 ?>
 <div class="col-12 mb-20">
@@ -51,7 +51,7 @@ $this->params['breadcrumbs'][] = $this->title;
                 <?php endif; ?>
                 <?php if ($model->canDelete()) : ?>
                 <div>
-                    <?= Html::a('Удалить', ['delete', 'id' => $model->getModel()->id], [
+                    <?= Html::a('Удалить', $model->getUrls('delete'), [
                         'class' => 'tf-button tf-button-danger w208',
                         'data-confirm' => 'Вы уверены, что хотите удалить этот элемент?',
                         'data-method' => 'post',

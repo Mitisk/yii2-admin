@@ -5,7 +5,6 @@ use Yii;
 use Mitisk\Yii2Admin\fields\Field;
 use Mitisk\Yii2Admin\models\Settings;
 use yii\base\BaseObject;
-use yii\helpers\ArrayHelper;
 use yii\data\ActiveDataProvider;
 
 /**
@@ -24,6 +23,9 @@ class AdminModel extends BaseObject
 
     /** @var string */
     public $search;
+
+    /** @var array<string, mixed> Параметры списка, из которого открыли запись */
+    public array $listQuery = [];
 
     public function __construct($model)
     {
@@ -132,15 +134,21 @@ class AdminModel extends BaseObject
      */
     public function getUrls(string|null $toAction = null): array
     {
+        $alias = ['page-alias' => $this->component->alias];
+        $context = $this->listQuery === [] ? [] : ['list' => $this->listQuery];
+        $record = ['id' => $this->_model->id] + $alias + $context;
         $return = [
-            'index' => ['index', 'page-alias' => $this->component->alias],
-            'create' => ['create', 'page-alias' => $this->component->alias],
-            'update' => ['update', 'id' => $this->_model->id, 'page-alias' => $this->component->alias],
-            'delete' => ['delete', 'id' => $this->_model->id, 'page-alias' => $this->component->alias],
+            'index' => ['index'] + $alias + $this->listQuery,
+            'create' => ['create'] + $alias + $context,
+            'view' => ['view'] + $record,
+            'update' => ['update'] + $record,
+            'delete' => ['delete'] + $record,
+            'batch-delete' => ['batch-delete'] + $alias + $context,
+            'page-size' => ['page-size'] + $alias + $context,
         ];
 
         if ($toAction) {
-            return ArrayHelper::getValue($return, $toAction, ['index', 'page-alias' => $this->component->alias]);
+            return $return[$toAction] ?? $return['index'];
         }
 
         return $return;

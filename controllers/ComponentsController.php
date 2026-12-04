@@ -4,6 +4,7 @@ namespace Mitisk\Yii2Admin\controllers;
 
 use Mitisk\Yii2Admin\components\BaseController;
 use Mitisk\Yii2Admin\components\FieldInferenceService;
+use Mitisk\Yii2Admin\core\components\ListPageSize;
 use Mitisk\Yii2Admin\components\ModelClassLocator;
 use Mitisk\Yii2Admin\models\AdminControllerMap;
 use Mitisk\Yii2Admin\models\AdminModel;
@@ -62,7 +63,7 @@ class ComponentsController extends BaseController
         if ($schema) {
             $tables = $schema->getTableNames();
             $exists = AdminModel::find()->select('table_name')->column();
-            $tables = array_diff($tables, $exists);
+            $tables = array_diff($tables, $exists, [$schema->getRawTableName(ListPageSize::TABLE)]);
 
             foreach ($tables as $tableName) {
                 $model = new AdminModel();

@@ -48,7 +48,7 @@ final class AdminRegistry
      *
      * Обязательные ключи: table_name, model_class, name, alias. Необязательные: admin_label,
      * can_create (bool), list, data, links, attribute_labels (массивы), default_sort_attribute,
-     * default_sort_direction, file_path, non_encode (bool), in_menu (bool, по умолчанию false —
+     * default_sort_direction, default_page_size, file_path, non_encode (bool), in_menu (bool, по умолчанию false —
      * пункт меню и разрешения роли manager при true создаёт сам AdminModel).
      *
      * @param array<string, mixed> $config
@@ -82,6 +82,10 @@ final class AdminRegistry
             'in_menu' => !empty($config['in_menu']) ? 1 : 0,
             'view' => 1,
         ], false);
+
+        if (array_key_exists('default_page_size', $config)) {
+            $component->default_page_size = $config['default_page_size'];
+        }
 
         self::saveOrFail($component);
 

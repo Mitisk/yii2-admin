@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mitisk\Yii2Admin\components;
 
+use Mitisk\Yii2Admin\core\components\ListPageSize;
 use Mitisk\Yii2Admin\models\AdminModel;
 
 /**
@@ -44,6 +45,9 @@ final class ComponentExporter
             $config['default_sort_direction'] = (int) $component->default_sort_direction === SORT_ASC
                 ? self::RAW . 'SORT_ASC'
                 : self::RAW . 'SORT_DESC';
+        }
+        if ($component->hasAttribute('default_page_size')) {
+            $config['default_page_size'] = ListPageSize::parse($component->default_page_size) ?? ListPageSize::DEFAULT_SIZE;
         }
         if ((string) $component->file_path !== '') {
             $config['file_path'] = (string) $component->file_path;

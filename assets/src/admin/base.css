@@ -379,3 +379,73 @@
 :where(.main-content-wrap) .label.label-success { color: #fff; background: var(--Palette-Green-500); }
 :where(.main-content-wrap) .label.label-danger { color: #fff; background: var(--Palette-Red-500); }
 :where(.main-content-wrap) .label.label-warning { color: #fff; background: var(--Palette-Orange-400); }
+
+:where(.main-content-wrap) .crud-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    padding-block: 14px;
+    color: var(--Body-Text);
+    font-size: 13px;
+}
+
+:where(.main-content-wrap) :is(.crud-pagination__nav, .crud-pagination__numbers, .crud-pagination__controls, .crud-pagination__form) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+:where(.main-content-wrap) .crud-pagination__controls {
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    margin-inline-start: auto;
+}
+
+:where(.main-content-wrap) :is(.crud-pagination__summary, .crud-pagination__compact, .crud-pagination__form label) {
+    white-space: nowrap;
+}
+
+:where(.main-content-wrap) .crud-pagination__link,
+:where(.main-content-wrap) .crud-pagination__form :is(input[type="number"], select) {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 4px 8px;
+    border: 1px solid var(--Input, #e2e8f0);
+    border-radius: 6px;
+    background: var(--White, #fff);
+    color: var(--Heading, #111827);
+    font: inherit;
+}
+
+:where(.main-content-wrap) .crud-pagination__link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+}
+
+:where(.main-content-wrap) .crud-pagination__link:is(a, button):hover {
+    border-color: var(--Main);
+    color: var(--Main);
+}
+
+:where(.main-content-wrap) .crud-pagination__link.is-current {
+    border-color: var(--Main);
+    background: var(--Main);
+    color: #fff;
+}
+
+:where(.main-content-wrap) .crud-pagination__link.is-disabled { opacity: .5; }
+:where(.main-content-wrap) .crud-pagination__gap { padding-inline: 3px; }
+:where(.main-content-wrap) .crud-pagination__compact { display: none; }
+:where(.main-content-wrap) .crud-pagination__form label { margin: 0; }
+:where(.main-content-wrap) .crud-pagination__form input[type="number"] { width: 7ch; }
+:where(.main-content-wrap) .crud-pagination__form select { width: auto; }
+
+@media (max-width: 767px) {
+    :where(.main-content-wrap) .crud-pagination__numbers { display: none; }
+    :where(.main-content-wrap) .crud-pagination__compact { display: inline; }
+    :where(.main-content-wrap) .crud-pagination__controls { margin-inline-start: 0; }
+}

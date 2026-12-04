@@ -1,6 +1,7 @@
 <?php
 use yii\helpers\Html;
 use Mitisk\Yii2Admin\widgets\GridView;
+use yii\helpers\Url;
 
 use Mitisk\Yii2Admin\models\AdminModelInfo;
 
@@ -11,26 +12,41 @@ use Mitisk\Yii2Admin\models\AdminModelInfo;
 $this->title = $model->getComponentName();
 $this->params['breadcrumbs'][] = $this->title;
 $this->params['recordCount'] = $dataProvider->getTotalCount();
+$formName = $model->getModel()->formName();
+$filterRoute = $model->getUrls('index');
+unset($filterRoute['page']);
+$searchRoute = $filterRoute;
+if ($formName === '') {
+    $searchName = 'search';
+    $searchText = $searchRoute['search'] ?? '';
+    unset($searchRoute['search']);
+} else {
+    $searchName = $formName . '[search]';
+    $searchText = $searchRoute[$formName]['search'] ?? '';
+    unset($searchRoute[$formName]['search']);
+}
 ?>
 <div class="wg-box mb-20" data-model-class="<?= htmlspecialchars($model->getModelName()) ?>">
     <div class="flex items-center justify-between gap10 flex-wrap">
         <div class="wg-filter flex-grow">
-            <form class="form-search">
+            <?= Html::beginForm($searchRoute, 'get', ['class' => 'form-search']) ?>
                 <fieldset class="name">
-                    <input type="text" placeholder="Поиск..." class="" name="<?= $model->getModel()->formName() ?>[search]" tabindex="2" aria-required="true"
-                           value="<?= \yii\helpers\ArrayHelper::getValue(Yii::$app->request->get(), $model->getModel()->formName() . '.search') ?>">
+                    <?= Html::textInput($searchName, is_string($searchText) ? $searchText : '', [
+                        'placeholder' => 'Поиск...',
+                        'aria-label' => 'Поиск по записям',
+                    ]) ?>
                 </fieldset>
                 <div class="button-submit">
                     <button class="" type="submit"><i class="icon-search"></i></button>
                 </div>
-            </form>
+            <?= Html::endForm() ?>
             <button type="button" class="tf-button js-toggle-filters" title="Фильтры по колонкам">
                 <i class="icon-sliders"></i>
             </button>
         </div>
 
         <?php if ($model->canCreate()) : ?>
-            <?= Html::a("<i class=\"icon-plus\"></i> Добавить", ['create', 'page-alias' => $model->component->alias], ['class' => 'tf-button style-1 w208']) ?>
+            <?= Html::a("<i class=\"icon-plus\"></i> Добавить", $model->getUrls('create'), ['class' => 'tf-button style-1 w208']) ?>
         <?php endif; ?>
 
         <?php if ($model->hasSettings()) : ?>
@@ -70,10 +86,15 @@ $this->params['recordCount'] = $dataProvider->getTotalCount();
 <?= GridView::widget([
     'dataProvider' => $dataProvider,
     'filterModel' => $model->getModel(),
+    'filterUrl' => $filterRoute,
+    'layout' => '{items}',
     'columns' => $model->getGridColumns(),
 ]) ?>
 
-<div class="modal fade" id="batchDeleteModal" tabindex="-1" aria-hidden="true">
+<?= $this->render('_pagination', ['model' => $model, 'dataProvider' => $dataProvider, 'filterRoute' => $filterRoute]) ?>
+
+<div class="modal fade" id="batchDeleteModal" tabindex="-1" aria-hidden="true"
+     data-batch-delete-url="<?= Html::encode(Url::to($model->getUrls('batch-delete'))) ?>">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">

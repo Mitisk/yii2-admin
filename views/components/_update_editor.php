@@ -237,6 +237,18 @@ echo $form->field($model, 'file_path')
 
         <?php if ($allColumnsNames) : ?>
 
+        <?php if ($model->hasAttribute('default_page_size')) : ?>
+            <div class="wg-box mb-20">
+                <h4>Пагинация</h4>
+                <div class="col-md-6">
+                    <?= $form->field($model, 'default_page_size')->dropDownList(
+                        \Mitisk\Yii2Admin\core\components\ListPageSize::OPTIONS,
+                        ['class' => 'tom-select']
+                    )->hint('Используется, пока пользователь не выберет свой размер страницы в списке.') ?>
+                </div>
+            </div>
+        <?php endif ?>
+
         <div class="wg-box mb-20">
             <h4>Сортировка по умолчанию</h4>
             <div class="row" style="flex-wrap:wrap;">

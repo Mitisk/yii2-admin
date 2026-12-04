@@ -199,6 +199,10 @@ class GetGridColumnHelper extends \yii\base\BaseObject
             case 'view':
             case 'update':
             case 'delete':
+                if ($this->model->listQuery !== []) {
+                    return \yii\helpers\Url::to(['/admin/core/' . $action,
+                        'page-alias' => $alias, 'id' => $key, 'list' => $this->model->listQuery]);
+                }
                 return '/admin/' . $alias . '/' . $action . '/?id=' . $key;
             default:
                 return null;

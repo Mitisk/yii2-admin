@@ -56,12 +56,12 @@ class UrlRule extends \yii\web\UrlRule
             unset($params['page-alias']);
             ArrayHelper::remove($params, 'model_class');
 
-            $url = str_replace('core', $alias, $route) . '/';
+            $url = preg_replace('~/index/$~', '/', str_replace('/core/', "/{$alias}/", $route) . '/');
             if (!empty($params) && ($query = http_build_query($params)) !== '') {
                 $url .= '?' . $query;
             }
 
-            return str_replace(['index/', 'index'], '', $url);
+            return $url;
         } elseif (str_contains($route, '/core/')) {
             // Если page-alias отсутствует, строим стандартный URL
             $url = $route;
@@ -71,15 +71,16 @@ class UrlRule extends \yii\web\UrlRule
             $pathinfoArr = explode('/', $pathInfo);
 
             if(isset($pathinfoArr[1])) {
-                $url = str_replace('core', $pathinfoArr[1], $url);
+                $url = str_replace('/core/', '/' . $pathinfoArr[1] . '/', $url);
             }
+            $url = preg_replace('~/index/?$~', '/', $url);
 
             // Добавляем параметры в виде query string
             if (!empty($params) && ($query = http_build_query($params)) !== '') {
                 $url .= '?' . $query;
             }
 
-            return str_replace(['index/', 'index'], '', $url);
+            return $url;
         }
 
         return false;

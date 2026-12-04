@@ -3,14 +3,15 @@ namespace Mitisk\Yii2Admin\core\controllers;
 
 use Mitisk\Yii2Admin\components\AuditService;
 use Mitisk\Yii2Admin\components\BaseController;
+use Mitisk\Yii2Admin\core\components\ListPageSize;
 use Mitisk\Yii2Admin\core\models\AdminModel;
 use Mitisk\Yii2Admin\models\AdminModel as ComponentRecord;
 use Yii;
+use yii\data\ActiveDataProvider;
 use yii\db\BaseActiveRecord;
 use yii\filters\VerbFilter;
 use yii\filters\AccessControl;
-use yii\helpers\ArrayHelper;
-use yii\helpers\Url;
+use yii\web\BadRequestHttpException;
 use yii\web\ForbiddenHttpException;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
@@ -46,7 +47,7 @@ class AdminController extends BaseController
                 'rules' => [
                     // Просмотр списка и карточки
                     [
-                        'actions' => ['index', 'view'],
+                        'actions' => ['index', 'view', 'page-size'],
                         'allow' => true,
                         'roles' => ['@'],
                         'matchCallback' => function () {
@@ -98,6 +99,7 @@ class AdminController extends BaseController
                 'actions' => [
                     'delete' => ['POST'],
                     'batch-delete' => ['POST'],
+                    'page-size' => ['POST'],
                 ],
             ],
         ];
@@ -146,14 +148,15 @@ class AdminController extends BaseController
         );
 
         $filterModel = $model->getModel();
-        $filterModel->load(\Yii::$app->request->get());
+        $query = $this->listQuery($model, Yii::$app->request->getQueryParams());
+        $filterModel->load($query);
 
-        $globalSearch = ArrayHelper::getValue(
-            \Yii::$app->request->get(),
-            $filterModel->formName() . '.search'
-        );
+        $formName = $filterModel->formName();
+        $filters = $formName === '' ? $query : ($query[$formName] ?? []);
+        $globalSearch = $filters['search'] ?? null;
 
         $dataProvider = $model->search($globalSearch, $filterModel);
+        $this->configurePagination($model, $dataProvider, $query);
 
         return $this->render($this->actionIndexTemplate, [
             'model' => $model,
@@ -161,10 +164,97 @@ class AdminController extends BaseController
         ]);
     }
 
+    public function actionPageSize(): Response
+    {
+        $pageSize = ListPageSize::parse(Yii::$app->request->post('per-page'));
+        if ($pageSize === null) {
+            throw new BadRequestHttpException('Недопустимый размер страницы.');
+        }
+
+        $model = new AdminModel(Yii::createObject(['class' => $this->_modelName]));
+        $query = $this->listQuery($model, Yii::$app->request->get('list'));
+        $userId = (int) Yii::$app->user->id;
+        $oldSize = $query['per-page'] ?? ListPageSize::forUser($model->component, $userId);
+        $offset = (($query['page'] ?? 1) - 1) * $oldSize;
+
+        ListPageSize::remember($model->component, $userId, $pageSize);
+        $model->listQuery = array_replace($query, [
+            'page' => intdiv($offset, $pageSize) + 1,
+            'per-page' => $pageSize,
+        ]);
+
+        return $this->redirect($model->getUrls('index'), 303);
+    }
+
+    private function configurePagination(AdminModel $model, ActiveDataProvider $provider, array $query): void
+    {
+        $pagination = $provider->getPagination();
+        $pageSize = $query['per-page'] ?? ListPageSize::forUser($model->component, (int) Yii::$app->user->id);
+        $pagination->pageParam = 'page';
+        $pagination->pageSizeParam = 'per-page';
+        $pagination->params = $query + ['page-alias' => $model->component->alias];
+        $pagination->setPageSize($pageSize);
+
+        $sort = $provider->getSort();
+        $sort->sortParam = 'sort';
+        $sort->params = $pagination->params;
+        $sort->params['per-page'] = $pageSize;
+        unset($sort->params['page']);
+        if (isset($sort->attributes['id'])) {
+            $sort->defaultOrder ??= ['id' => SORT_DESC];
+            foreach ($sort->attributes as &$attribute) {
+                $attribute['asc'] += ['id' => SORT_ASC];
+                $attribute['desc'] += ['id' => SORT_DESC];
+            }
+            unset($attribute);
+        }
+
+        $pagination->totalCount = $provider->getTotalCount();
+        $model->listQuery = array_replace($query, [
+            'page' => $pagination->getPage() + 1,
+            'per-page' => $pageSize,
+        ]);
+        $pagination->params = $model->listQuery + ['page-alias' => $model->component->alias];
+    }
+
+    /** Оставляет только параметры списка, без маршрута и идентификатора записи. */
+    private function listQuery(AdminModel $model, mixed $input): array
+    {
+        if (!is_array($input)) {
+            return [];
+        }
+
+        $query = [];
+        $formName = $model->getModel()->formName();
+        if ($formName === '') {
+            $fields = array_flip([...$model->getModel()->safeAttributes(), 'search']);
+            $query = array_intersect_key($input, $fields);
+            unset($query['page'], $query['per-page'], $query['sort'], $query['page-alias'], $query['model_class']);
+        } elseif (isset($input[$formName]) && is_array($input[$formName])) {
+            $query[$formName] = $input[$formName];
+        }
+        if (isset($input['sort']) && is_string($input['sort'])) {
+            $query['sort'] = $input['sort'];
+        }
+        $page = filter_var($input['page'] ?? null, FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => intdiv(PHP_INT_MAX, max(ListPageSize::OPTIONS))],
+        ]);
+        if ($page !== false) {
+            $query['page'] = $page;
+        }
+        $pageSize = ListPageSize::fromQuery($input['per-page'] ?? null);
+        if ($pageSize !== null) {
+            $query['per-page'] = $pageSize;
+        }
+
+        return $query;
+    }
+
     public function actionCreate()
     {
         /** @var AdminModel $model */
         $model = new AdminModel(\Yii::createObject(['class' => $this->_modelName]));
+        $model->listQuery = $this->listQuery($model, Yii::$app->request->get('list'));
 
         if (!$model->canCreate()) {
             throw new \yii\web\ForbiddenHttpException();
@@ -176,7 +266,7 @@ class AdminController extends BaseController
                 AuditService::log('create', $modelData);
                 if($model->afterSave()) {
                     Yii::$app->session->setFlash('success', 'Запись успешно добавлена');
-                    return $this->redirect(['index']);
+                    return $this->redirect($model->getUrls('index'));
                 }
             }
 
@@ -215,7 +305,7 @@ class AdminController extends BaseController
                 }
                 if($model->afterSave()) {
                     Yii::$app->session->setFlash('success', 'Запись успешно обновлена');
-                    return $this->redirect(['index']);
+                    return $this->redirect($model->getUrls('index'));
                 }
             }
 
@@ -262,7 +352,7 @@ class AdminController extends BaseController
             Yii::$app->session->setFlash('error', 'Ошибка удаления');
         }
 
-        return $this->redirect(Url::to(['index']));
+        return $this->redirect($adminModel->getUrls('index'));
     }
 
     public function actionBatchDelete()
@@ -271,13 +361,14 @@ class AdminController extends BaseController
         $modelName = $this->_modelName;
 
         $component = new AdminModel(Yii::createObject(['class' => $modelName]));
+        $component->listQuery = $this->listQuery($component, Yii::$app->request->get('list'));
         if (!$component->canDelete()) {
             throw new ForbiddenHttpException('Удаление записей в этом разделе запрещено.');
         }
 
         if (empty($ids) || !is_array($ids)) {
             Yii::$app->session->setFlash('error', 'Элементы не выбраны');
-            return $this->redirect(['index', 'model_class' => $modelName]);
+            return $this->redirect($component->getUrls('index'));
         }
 
         $count = 0;
@@ -293,7 +384,7 @@ class AdminController extends BaseController
         }
 
         Yii::$app->session->setFlash('success', "Удалено записей: $count");
-        return $this->redirect(Url::to(['index', 'model_class' => $modelName]));
+        return $this->redirect($component->getUrls('index'));
     }
 
 
@@ -313,13 +404,15 @@ class AdminController extends BaseController
         }
 
         $model = $modelName::find()->andWhere($keys)->one();
+        $adminModel = new AdminModel($model ?? Yii::createObject(['class' => $modelName]));
+        $adminModel->listQuery = $this->listQuery($adminModel, Yii::$app->request->get('list'));
         if ($model !== null) {
-            return new AdminModel($model);
+            return $adminModel;
         }
 
         Yii::$app->session->setFlash('error', 'Такая страница не найдена');
 
-        return $this->redirect(['index']);
+        return $this->redirect($adminModel->getUrls('index'));
     }
 
     /**

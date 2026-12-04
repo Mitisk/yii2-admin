@@ -3,6 +3,7 @@
 namespace Mitisk\Yii2Admin\models;
 
 use Mitisk\Yii2Admin\components\ReservedAlias;
+use Mitisk\Yii2Admin\core\components\ListPageSize;
 use Yii;
 use yii\helpers\ArrayHelper;
 
@@ -23,6 +24,7 @@ use yii\helpers\ArrayHelper;
  * @property int|null $view
  * @property string $default_sort_attribute
  * @property int $default_sort_direction
+ * @property int $default_page_size
  * @property string|array|null $links JSON-массив пользовательских ссылок-кнопок
  *
  */
@@ -50,7 +52,7 @@ class AdminModel extends \yii\db\ActiveRecord
      */
     public function rules()
     {
-        return [
+        $rules = [
             //[['table_name'], 'required'],
             [['view', 'default_sort_direction'], 'integer'],
             [
@@ -69,6 +71,14 @@ class AdminModel extends \yii\db\ActiveRecord
             ],
             [['default_sort_direction'], 'default', 'value' => SORT_ASC],
         ];
+
+        // Ранние миграции проекта могут регистрировать компонент до появления колонки.
+        if ($this->hasAttribute('default_page_size')) {
+            $rules[] = ['default_page_size', 'default', 'value' => ListPageSize::DEFAULT_SIZE];
+            $rules[] = ['default_page_size', 'in', 'range' => ListPageSize::OPTIONS];
+        }
+
+        return $rules;
     }
 
     public function afterFind()
@@ -117,6 +127,7 @@ class AdminModel extends \yii\db\ActiveRecord
             'admin_label' => 'Название по установленному полю в панели администратора',
             'default_sort_attribute' => 'Поле сортировки',
             'default_sort_direction' => 'Порядок сортировки',
+            'default_page_size' => 'Записей на странице по умолчанию',
             'attribute_labels' => 'Названия полей',
             'file_path' => 'Путь для файлов на сервере',
             'links' => 'Ссылки',

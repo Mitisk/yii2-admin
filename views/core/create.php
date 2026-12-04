@@ -7,7 +7,7 @@ use Mitisk\Yii2Admin\widgets\GridView;
 /* @var $formTemplate string */
 
 $this->title = 'Добавить: ' . $model->getComponentName();
-$this->params['breadcrumbs'][] = ['label' => $model->getComponentName(), 'url' => ['index', 'page-alias' => $model->component->alias]];
+$this->params['breadcrumbs'][] = ['label' => $model->getComponentName(), 'url' => $model->getUrls('index')];
 $this->params['breadcrumbs'][] = 'Добавление';
 ?>
 <div class="col-12 mb-20">
