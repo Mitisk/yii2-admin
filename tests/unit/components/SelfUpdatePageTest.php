@@ -110,4 +110,56 @@ final class SelfUpdatePageTest extends TestCase
             Yii::$container->clear(SelfUpdateService::class);
         }
     }
+
+    public function testComponentsShowInstallActionsAndInstalledPackageVersions(): void
+    {
+        $this->loginAs(self::ADMIN_ID);
+        $service = new class extends SelfUpdateService {
+            public bool $s3Installed = false;
+
+            public function getInstalledVersions(): array
+            {
+                return ['psr/http-message' => '2.0'] + ($this->s3Installed ? [self::S3_PACKAGE => '3.350.0'] : []);
+            }
+
+            public function checkBackground(): array
+            {
+                return [];
+            }
+        };
+        Yii::$container->setSingleton(SelfUpdateService::class, $service);
+        try {
+            $html = (string)$this->runAction('admin/components/index');
+            self::assertStringContainsString('data-update-mode="install-waf"', $html);
+            self::assertStringContainsString('data-update-mode="install-content"', $html);
+            self::assertStringContainsString('data-update-mode="install-s3"', $html);
+            self::assertStringContainsString('data-update-mode="install-xlsx"', $html);
+            self::assertStringContainsString('data-update-mode="update-all"', $html);
+            self::assertStringContainsString('data-update-mode="update-package:psr/http-message"', $html);
+            self::assertStringContainsString('data-package-row="psr/http-message 2.0"', $html);
+
+            $service->s3Installed = true;
+            $html = (string)$this->runAction('admin/components/index');
+            self::assertStringContainsString('tab=FILE_STORAGE', $html);
+            self::assertStringContainsString('data-update-mode="update-package:aws/aws-sdk-php"', $html);
+            self::assertStringNotContainsString('data-update-mode="install-s3"', $html);
+        } finally {
+            Yii::$container->clear(SelfUpdateService::class);
+        }
+    }
+
+    public function testStartRejectsUnknownDependencyAndComposerOptions(): void
+    {
+        $this->loginAs(self::ADMIN_ID);
+
+        foreach ([
+            'update-package:unknown/not-installed' => 'отсутствует среди установленных зависимостей',
+            'update-package:psr/http-message:*' => 'Неизвестный режим обновления',
+            'update-package:--no-scripts' => 'Неизвестный режим обновления',
+        ] as $mode => $message) {
+            $result = $this->runAction('admin/default/update-start', post: ['mode' => $mode]);
+            self::assertFalse($result['success']);
+            self::assertStringContainsString($message, $result['message']);
+        }
+    }
 }

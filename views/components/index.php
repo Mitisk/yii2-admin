@@ -7,11 +7,14 @@ use yii\helpers\Url;
 
 /* @var $models \Mitisk\Yii2Admin\models\AdminModel[] */
 /* @var $AdminControllerMapProvider AdminControllerMap[] */
+/* @var $dependencies array */
 /* @var $this yii\web\View */
 
 $this->title = 'Компоненты';
 $this->params['breadcrumbs'][] = $this->title;
 ?>
+<?= $this->render('_dependencies', $dependencies) ?>
+
 <div class="wg-box mb-30">
     <div class="wg-table table-all-attribute">
         <ul class="table-title flex gap20 mb-14">

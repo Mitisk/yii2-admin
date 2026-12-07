@@ -15,6 +15,11 @@ class IconField extends TextField
     /** @var string Ключ кэша списка иконок темы */
     public const CACHE_KEY = 'admin_theme_icons';
 
+    protected function renderExport(string $column): array
+    {
+        return ['attribute' => $column];
+    }
+
     /**
      * @inheritdoc
      * @return string

@@ -31,57 +31,17 @@ UpdateAsset::register($this);
 $this->title = 'Обновление админки';
 $this->params['breadcrumbs'][] = $this->title;
 
-$states = [
-    SelfUpdateService::STATUS_IDLE => ['Ожидание запуска', 'neutral', ''],
-    SelfUpdateService::STATUS_STARTING => ['Запуск', 'active', 'Подключаюсь к фоновому процессу.'],
-    SelfUpdateService::STATUS_RUNNING => ['Выполняется', 'active', 'Ход операции виден в журнале.'],
-    SelfUpdateService::STATUS_FINISHED => ['Завершено', 'success', 'Операция завершена.'],
-    SelfUpdateService::STATUS_FAILED => ['Ошибка', 'danger', 'Подробности в журнале операции.'],
-];
-$modes = [
-    SelfUpdateService::MODE_UPDATE => 'Обновление пакетов',
-    SelfUpdateService::MODE_PREVIEW => 'Проверка обновления',
-    SelfUpdateService::MODE_RETRY_FINISH => 'Повтор завершения',
-    SelfUpdateService::MODE_INSTALL_CONTENT => 'Установка пакета контента',
-    SelfUpdateService::MODE_INSTALL_WAF => 'Установка WAF',
-];
+$states = require __DIR__ . '/_update_states.php';
 [$statusLabel, $statusTone, $defaultMessage] = $states[$state['status']] ?? $states[SelfUpdateService::STATUS_IDLE];
 $isRunning = $statusTone === 'active';
 $pending = (bool)$state['finish_pending'];
-$showLog = $log !== '';
 $windows = PHP_OS_FAMILY === 'Windows';
 $shellWord = $windows
     ? static fn (string $word): string => "'" . str_replace("'", "''", $word) . "'"
     : static fn (string $word): string => escapeshellarg($word);
 $yiiCommand = ($windows ? '& ' : '') . $shellWord($phpPath) . ' ' . $shellWord($yiiScript);
 $manualCmd = $yiiCommand . ' admin/update';
-$addons = [
-    SelfUpdateService::MODE_INSTALL_CONTENT => [
-        'id' => 'update-content-title',
-        'package' => SelfUpdateService::CONTENT_PACKAGE,
-        'icon' => 'fa-file-alt',
-        'title' => 'Страницы и текстовые блоки',
-        'description' => 'Редакторы страниц и текстовых блоков в разделе «Контент». Можно использовать их без публичных страниц. Установка сохраняет существующие данные.',
-        'note' => $contentEnabled ? null : 'Раздел отключён в конфиге модуля <code>admin</code> параметром <code>enableContent</code>.',
-        'button' => 'Установить пакет контента',
-        'docsLabel' => 'Документация модуля',
-        'docsUrl' => 'https://github.com/Mitisk/yii2-admin-content#readme',
-    ],
-    SelfUpdateService::MODE_INSTALL_WAF => [
-        'id' => 'update-waf-title',
-        'package' => SelfUpdateService::WAF_PACKAGE,
-        'icon' => 'fa-shield-alt',
-        'title' => 'Защита сайта (WAF)',
-        'description' => 'Фильтрует запросы до запуска Yii. Правила, блокировки и журнал доступны в разделе «Защита».',
-        'note' => $wafRunning
-            ? 'WAF подключён к сайту.'
-            : 'Для запуска подключите WAF в <code>web/index.php</code> после автозагрузчика Composer и до Yii.',
-        'button' => 'Установить WAF',
-        'docsLabel' => 'Инструкция по подключению',
-        'docsUrl' => 'https://github.com/Mitisk/yii2-lightweight-waf#установка',
-        'settings' => $wafSupported ? ['/admin/waf/index'] : null,
-    ],
-];
+$addons = require __DIR__ . '/_update_addons.php';
 $commands = [
     ['Проверить обновление', $manualCmd . ' --mode=preview', false],
     ['Обновить пакеты', $manualCmd, false],
@@ -94,6 +54,7 @@ foreach ($addons as $mode => $addon) {
     }
 }
 $stateForClient = array_intersect_key($state, array_fill_keys(['status', 'message', 'mode', 'finish_pending', 'started_at', 'finished_at', 'exit_code'], true));
+$stateForClient['label'] = SelfUpdateService::getOperationLabel($state['mode']);
 $versionTone = $hasNewVersion ? 'active' : ($latestVersion ? 'success' : 'neutral');
 $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($latestVersion ? 'Версия актуальна' : 'Версия на GitHub недоступна');
 ?>
@@ -106,7 +67,6 @@ $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($la
     'data-status-url' => Url::to(['update-status']),
     'data-state' => Json::encode($stateForClient),
     'data-states' => Json::encode($states),
-    'data-modes' => Json::encode($modes),
     'data-time-zone' => Yii::$app->timeZone,
 ]) ?>
     <section class="upd-release upd-surface" aria-label="Версии админки">
@@ -138,7 +98,7 @@ $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($la
         <div class="upd-main">
             <section class="upd-card upd-surface">
                 <h2>Запуск обновления</h2>
-                <?php if ($windows) : ?>
+                <?php if ($windows && !$canRun && !$canPreview) : ?>
                     <p class="upd-muted">На Windows обновление и проверка плана запускаются из PowerShell.</p>
                 <?php elseif (!$canRun) : ?>
                     <p class="upd-muted">Проверьте окружение для фонового обновления или выполните команду на сервере.</p>
@@ -191,7 +151,7 @@ $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($la
                         <?php if ($addon['note'] !== null) : ?>
                             <p class="upd-muted"><?= $addon['note'] ?></p>
                         <?php endif; ?>
-                        <?php if (!$installed && !$available && !$windows && $canRun) : ?>
+                        <?php if (!$installed && !$available && $canRun) : ?>
                             <p class="upd-muted">Для установки пакета нужен доступ на запись в <code>composer.json</code>.</p>
                         <?php endif; ?>
                         <div class="upd-actions">
@@ -223,36 +183,12 @@ $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($la
             </div>
 
             <section class="upd-card upd-surface" id="update-log-box" aria-labelledby="update-log-title">
-                <div class="upd-heading">
-                    <h2 id="update-log-title"><i class="fas fa-stream" aria-hidden="true"></i>
-                        <span data-update-log-title><?= $state['status'] === SelfUpdateService::STATUS_IDLE
-                            ? 'Журнал операции'
-                            : Html::encode($modes[$state['mode']] ?? 'Журнал операции') ?></span>
-                    </h2>
-                    <div class="upd-actions">
-                        <button class="upd-button upd-button--small" type="button" data-update-log-end hidden>К концу</button>
-                        <button class="upd-button upd-button--small" type="button" data-update-copy="update-log" data-update-log-copy <?= $showLog ? '' : 'hidden' ?>>
-                            <i class="far fa-copy" aria-hidden="true"></i><span>Копировать</span>
-                        </button>
-                    </div>
-                </div>
-                <div class="upd-log-meta">
-                    <?php foreach (['started_at' => 'Начало', 'finished_at' => 'Завершение'] as $key => $label) :
-                        $timestamp = (int)($state[$key] ?? 0); ?>
-                        <span data-update-time="<?= $key ?>" <?= $timestamp ? '' : 'hidden' ?>><?= $label ?>
-                            <time<?= $timestamp ? ' datetime="' . date(DATE_ATOM, $timestamp) . '"' : '' ?>><?= $timestamp ? date('d.m.Y H:i:s', $timestamp) : '' ?></time>
-                        </span>
-                    <?php endforeach; ?>
-                    <span data-update-exit <?= $state['exit_code'] === null ? 'hidden' : '' ?>>
-                        Код завершения <strong><?= $state['exit_code'] === null ? '' : (int)$state['exit_code'] ?></strong>
-                    </span>
-                </div>
-                <pre id="update-log" class="upd-log" tabindex="0" aria-label="Вывод операции" <?= $showLog ? '' : 'hidden' ?>><?= Html::encode($log) ?></pre>
-                <div class="upd-empty" data-update-log-empty aria-live="polite" <?= $showLog ? 'hidden' : '' ?>>
-                    <i class="fas fa-terminal" aria-hidden="true"></i>
-                    <?php $emptyMessage = $canPreview ? 'Здесь появится вывод запуска из админки.' : 'Вывод ручного запуска доступен в терминале.'; ?>
-                    <span data-default-text="<?= Html::encode($emptyMessage) ?>"><?= $isRunning ? 'Ожидаем вывод процесса…' : $emptyMessage ?></span>
-                </div>
+                <?= $this->render('_update_log', [
+                    'state' => $state,
+                    'log' => $log,
+                    'isRunning' => $isRunning,
+                    'emptyMessage' => $canPreview ? 'Здесь появится вывод запуска из админки.' : 'Вывод ручного запуска доступен в терминале.',
+                ]) ?>
             </section>
         </div>
 
@@ -273,7 +209,7 @@ $versionLabel = $hasNewVersion ? 'Доступен новый релиз' : ($la
                     <p class="upd-muted upd-constraint">Ограничение админки <code><?= Html::encode($constraint) ?></code></p>
                 <?php endif; ?>
             </section>
-            <?= $this->render('_update_environment', ['checks' => $checks, 'windows' => $windows]) ?>
+            <?= $this->render('_update_environment', ['checks' => $checks]) ?>
         </aside>
         <details class="upd-card upd-surface upd-cli" id="update-cli" <?= !$canRun && !$canPreview ? 'open' : '' ?>>
             <summary><i class="fas fa-terminal" aria-hidden="true"></i> Команды для сервера

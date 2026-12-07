@@ -6,6 +6,8 @@ use Mitisk\Yii2Admin\components\BaseController;
 use Mitisk\Yii2Admin\components\FieldInferenceService;
 use Mitisk\Yii2Admin\core\components\ListPageSize;
 use Mitisk\Yii2Admin\components\ModelClassLocator;
+use Mitisk\Yii2Admin\components\SelfUpdateService;
+use Mitisk\Yii2Admin\components\WafBridge;
 use Mitisk\Yii2Admin\models\AdminControllerMap;
 use Mitisk\Yii2Admin\models\AdminModel;
 use Mitisk\Yii2Admin\models\AdminModelInfo;
@@ -78,7 +80,29 @@ class ComponentsController extends BaseController
         $modelAdminControllerMap = new AdminControllerMap();
         $AdminControllerMapProvider = $modelAdminControllerMap->search(Yii::$app->request->queryParams);
 
-        return $this->render('index', compact('models', 'AdminControllerMapProvider'));
+        /** @var SelfUpdateService $updates */
+        $updates = Yii::createObject(SelfUpdateService::class);
+        $packageVersions = $updates->getInstalledVersions();
+        ksort($packageVersions);
+
+        return $this->render('index', [
+            'models' => $models,
+            'AdminControllerMapProvider' => $AdminControllerMapProvider,
+            'dependencies' => [
+                'packageVersions' => $packageVersions,
+                'packageTypes' => $updates->getDependencyTypes(),
+                'installAvailable' => $updates->getInstallAvailability($packageVersions),
+                'canRun' => $updates->canRunInBackground(),
+                'canRetryFinish' => $updates->canRunInBackground(SelfUpdateService::MODE_RETRY_FINISH),
+                'contentEnabled' => $this->module->enableContent,
+                'wafSupported' => WafBridge::isSupported(),
+                'wafRunning' => WafBridge::isRunning(),
+                'state' => $updates->getState(),
+                'log' => $updates->readLog(),
+                'yiiScript' => $updates->getYiiScript() ?? ($updates->getProjectRoot() . '/yii'),
+                'phpPath' => $updates->findPhp() ?? 'php',
+            ],
+        ]);
     }
 
     public function actionCreateMap()

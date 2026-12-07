@@ -146,8 +146,8 @@ composer require aws/aws-sdk-php      # только если нужен S3
 - **Из админки:** бейдж новой версии в футере → `/admin/default/update` (роль
   `superAdminRole`). Страница показывает проверки окружения (composer, PHP CLI,
   права на `vendor/`, `proc_open`), кнопку «Обновить сейчас» и живой лог. Кнопка
-  запускает `php yii admin/update` фоновым процессом через `nohup`, composer в
-  веб-запросе не выполняется.
+  запускает `php yii admin/update` фоновым процессом через `nohup` или PowerShell на Windows.
+  Composer работает в консольном процессе.
 - **Из консоли / cron:** `php yii admin/update` (нужен модуль в консольном конфиге,
   §2.2). `php yii admin/update/check` — только диагностика окружения.
 - «Проверить обновление» (`php yii admin/update --mode=preview`) выводит план
@@ -158,6 +158,10 @@ composer require aws/aws-sdk-php      # только если нужен S3
   Консольные режимы `install-content` и `install-waf` требуют записи в `composer.json`, учитывают
   уже заданное ограничение пакета и затем запускают `admin/update/finish`. Включение WAF на сайте
   настраивается в `web/index.php` (§9d).
+- На `/admin/components/` можно также установить `aws/aws-sdk-php` (`--mode=install-s3`)
+  и `openspout/openspout` (`--mode=install-xlsx`), а также обновить зависимости проекта
+  (`--mode=update-all` или `--mode=update-package:vendor/package`).
+  Здесь используются тот же статус операции и журнал.
 - На экране видны версии установленных пакетов, ошибки окружения и журнал текущей операции.
   Ручные команды можно скопировать из блока «Команды для сервера».
 - Команда делает: `composer update mitisk/yii2-admin --with-dependencies

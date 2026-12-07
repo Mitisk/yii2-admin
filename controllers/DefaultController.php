@@ -327,7 +327,7 @@ class DefaultController extends BaseController
         }
 
         return [
-            'state' => $state,
+            'state' => $state + ['label' => SelfUpdateService::getOperationLabel($state['mode'])],
             'log' => $service->readLog(),
             'version' => Module::VERSION,
         ];

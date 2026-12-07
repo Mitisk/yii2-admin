@@ -139,6 +139,7 @@ class AdminModel extends BaseObject
         $record = ['id' => $this->_model->id] + $alias + $context;
         $return = [
             'index' => ['index'] + $alias + $this->listQuery,
+            'export' => ['export'] + $alias + array_diff_key($this->listQuery, array_flip(['page', 'per-page'])),
             'create' => ['create'] + $alias + $context,
             'view' => ['view'] + $record,
             'update' => ['update'] + $record,
@@ -160,6 +161,11 @@ class AdminModel extends BaseObject
             return true;
         }
         return false;
+    }
+
+    public function canExport(): bool
+    {
+        return (bool)$this->component->getAttribute('can_export') && $this->canList();
     }
 
     /**
@@ -243,14 +249,24 @@ class AdminModel extends BaseObject
      */
     public function getGridColumns()
     {
+        return $this->buildGridColumns(false);
+    }
+
+    public function getExportColumns(): array
+    {
+        return $this->buildGridColumns(true);
+    }
+
+    private function buildGridColumns(bool $export): array
+    {
         $helper = new \Mitisk\Yii2Admin\core\components\GetGridColumnHelper(
-            json_decode($this->component->list, true),
-            json_decode($this->component->data, true),
+            json_decode((string)$this->component->list, true) ?? [],
+            json_decode((string)$this->component->data, true) ?? [],
             $this
         );
         $helper->linksPool = $this->getLinks();
 
-        return $helper->getColumns();
+        return $helper->getColumns($export);
     }
 
     /**

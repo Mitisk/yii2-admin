@@ -36,6 +36,9 @@ final class ComponentExporter
             $config['admin_label'] = (string) $component->admin_label;
         }
         $config['can_create'] = (bool) $component->can_create;
+        if ($component->hasAttribute('can_export')) {
+            $config['can_export'] = (bool) $component->can_export;
+        }
         $config['in_menu'] = (bool) $component->in_menu;
         if ($component->non_encode) {
             $config['non_encode'] = true;

@@ -6,12 +6,28 @@ use yii\db\Expression;
 use yii\helpers\ArrayHelper;
 use yii\helpers\Html;
 use yii\helpers\StringHelper;
+use yii\helpers\Url;
 use yii\web\UploadedFile;
 
 class FileField extends Field
 {
     /** @var boolean Мультизагрузка */
     public $multiple;
+
+    protected function renderExport(string $column): array
+    {
+        return [
+            'attribute' => $column,
+            'value' => function ($record): string {
+                $files = FieldsHelper::getFiles($record, $this->name);
+                $urls = $files === []
+                    ? [$this->_resolveAttributeUrl($record)]
+                    : array_map(static fn (File $file) => $file->getUrl(), $files);
+
+                return implode("\n", array_map(static fn (string $url): string => Url::to($url, true), array_filter($urls)));
+            },
+        ];
+    }
 
     /**
      * @inheritdoc

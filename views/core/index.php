@@ -1,6 +1,7 @@
 <?php
 use yii\helpers\Html;
 use Mitisk\Yii2Admin\widgets\GridView;
+use Mitisk\Yii2Admin\core\components\XlsxExporter;
 use yii\helpers\Url;
 
 use Mitisk\Yii2Admin\models\AdminModelInfo;
@@ -47,6 +48,16 @@ if ($formName === '') {
 
         <?php if ($model->canCreate()) : ?>
             <?= Html::a("<i class=\"icon-plus\"></i> Добавить", $model->getUrls('create'), ['class' => 'tf-button style-1 w208']) ?>
+        <?php endif; ?>
+
+        <?php if ($model->canExport()) : ?>
+            <?php if (XlsxExporter::isAvailable()) : ?>
+                <?= Html::a('<i class="fas fa-file-excel" aria-hidden="true"></i> Экспорт в XLSX', $model->getUrls('export'), ['class' => 'tf-button']) ?>
+            <?php elseif (Yii::$app->user->can('superAdminRole')) : ?>
+                <?= Html::a('<i class="fas fa-file-excel" aria-hidden="true"></i> Подключить экспорт XLSX', [
+                    '/admin/components/index', '#' => 'component-xlsx-title',
+                ], ['class' => 'tf-button', 'title' => 'Установить библиотеку OpenSpout']) ?>
+            <?php endif; ?>
         <?php endif; ?>
 
         <?php if ($model->hasSettings()) : ?>

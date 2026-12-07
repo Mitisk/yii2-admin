@@ -3,7 +3,6 @@
 use yii\helpers\Html;
 
 /** @var array<int, array{key: string, ok: bool, label: string, hint: string}> $checks */
-/** @var bool $windows */
 
 $passed = array_filter($checks, static fn (array $check): bool => $check['ok']);
 $failed = array_filter($checks, static fn (array $check): bool => !$check['ok']);
@@ -31,9 +30,7 @@ $labels = [
                     <i class="fas fa-exclamation-circle" aria-hidden="true"></i>
                     <div>
                         <strong><?= Html::encode($labels[$check['key']] ?? $check['label']) ?></strong>
-                        <p><?= Html::encode($windows && $check['key'] === 'os'
-                            ? 'Для запуска из браузера требуется Unix-система.'
-                            : $check['hint']) ?></p>
+                        <p><?= Html::encode($check['hint']) ?></p>
                     </div>
                 </li>
             <?php endforeach; ?>

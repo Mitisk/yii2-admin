@@ -66,6 +66,30 @@ final class SelfUpdatePackagesTest extends TestCase
                 false,
                 SelfUpdateService::MODE_INSTALL_WAF,
             ],
+            'установка SDK для S3' => [
+                ['packages' => [['name' => SelfUpdateService::PACKAGE]], 'dev' => false],
+                [SelfUpdateService::S3_PACKAGE . ':^3.0'],
+                true,
+                SelfUpdateService::MODE_INSTALL_S3,
+            ],
+            'установка OpenSpout для XLSX' => [
+                ['packages' => [['name' => SelfUpdateService::PACKAGE]], 'dev' => true],
+                [SelfUpdateService::XLSX_PACKAGE . ':^4.24.5 || ^5.0'],
+                false,
+                SelfUpdateService::MODE_INSTALL_XLSX,
+            ],
+            'обновление одной транзитивной зависимости' => [
+                ['packages' => [['name' => 'psr/http-message']], 'dev' => true],
+                ['psr/http-message'],
+                false,
+                SelfUpdateService::MODE_UPDATE_PACKAGE . 'psr/http-message',
+            ],
+            'обновление всех зависимостей в production' => [
+                ['packages' => [['name' => SelfUpdateService::PACKAGE]], 'dev' => false],
+                [],
+                true,
+                SelfUpdateService::MODE_UPDATE_ALL,
+            ],
         ];
     }
 
@@ -125,12 +149,16 @@ final class SelfUpdatePackagesTest extends TestCase
 
             $lines = [];
             $out = static function (string $line) use (&$lines): void { $lines[] = $line; };
-            $install = in_array($mode, [SelfUpdateService::MODE_INSTALL_CONTENT, SelfUpdateService::MODE_INSTALL_WAF], true);
+            $install = str_starts_with($mode, 'install-');
             if ($install) {
                 touch($project . '/fail-finish');
             }
             self::assertSame($install ? 7 : 0, $service->run($out, false, $mode));
-            $expected = array_merge($install ? ['require'] : ['update', 'mitisk/yii2-admin'], $extraPackages, [
+            $expected = [$install ? 'require' : 'update'];
+            if (in_array($mode, [SelfUpdateService::MODE_UPDATE, SelfUpdateService::MODE_PREVIEW], true)) {
+                $expected[] = SelfUpdateService::PACKAGE;
+            }
+            $expected = array_merge($expected, $extraPackages, [
                 '--with-dependencies', '--no-interaction', '--no-progress', '--prefer-dist', '--optimize-autoloader',
             ]);
             if ($noDev) {
@@ -154,11 +182,14 @@ final class SelfUpdatePackagesTest extends TestCase
                 self::assertFileDoesNotExist($project . '/composer-args.json');
                 self::assertFalse($service->getState()['finish_pending']);
                 $package = explode(':', $extraPackages[0], 2)[0];
-                self::assertContains($package, $service->getUpdatePackages());
+                self::assertArrayHasKey($package, $service->getInstalledVersions());
+                if (in_array($package, [SelfUpdateService::WAF_PACKAGE, SelfUpdateService::CONTENT_PACKAGE], true)) {
+                    self::assertContains($package, $service->getUpdatePackages());
+                }
             } else {
                 self::assertSame(['admin/update/finish'], json_decode(file_get_contents($project . '/yii-args.json'), true, flags: JSON_THROW_ON_ERROR));
                 touch($project . '/fail-finish');
-                self::assertSame(7, $service->run($out));
+                self::assertSame(7, $service->run($out, false, $mode));
                 self::assertTrue($service->getState()['finish_pending']);
                 unlink($project . '/fail-finish');
                 unlink($project . '/composer-args.json');

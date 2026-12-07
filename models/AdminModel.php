@@ -20,6 +20,7 @@ use yii\helpers\ArrayHelper;
  * @property string|null $data
  * @property boolean $in_menu
  * @property boolean $can_create
+ * @property boolean $can_export
  * @property boolean $non_encode
  * @property int|null $view
  * @property string $default_sort_attribute
@@ -77,6 +78,9 @@ class AdminModel extends \yii\db\ActiveRecord
             $rules[] = ['default_page_size', 'default', 'value' => ListPageSize::DEFAULT_SIZE];
             $rules[] = ['default_page_size', 'in', 'range' => ListPageSize::OPTIONS];
         }
+        if ($this->hasAttribute('can_export')) {
+            $rules[] = ['can_export', 'boolean'];
+        }
 
         return $rules;
     }
@@ -118,6 +122,7 @@ class AdminModel extends \yii\db\ActiveRecord
             'alias' => 'Алиас',
             'in_menu' => '', //Добавить в меню слева
             'can_create' => '', //Можно создавать новые записи
+            'can_export' => 'Разрешить экспорт в XLSX',
             'non_encode' => '', //Разрешить вывод данных без экранирования
             'list' => 'Колонки в списке',
             'table_name' => 'Таблица',

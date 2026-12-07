@@ -48,12 +48,12 @@ class GetGridColumnHelper extends \yii\base\BaseObject
     /**
      * @return array Массив колонок для подстановки в GridView
      */
-    public function getColumns(): array
+    public function getColumns(bool $export = false): array
     {
         $columns = [];
         foreach ($this->columns as $column => $data) {
             if (ArrayHelper::getValue($data, 'on')) {
-                $columns[] = $this->createColumn($column, $data);
+                $columns[] = $this->createColumn($column, $data, $export);
             }
         }
         return $columns;
@@ -66,7 +66,7 @@ class GetGridColumnHelper extends \yii\base\BaseObject
      * @param array $data Данные колонки
      * @return array Колонка для GridView
      */
-    private function createColumn(string $column, array $data): array
+    private function createColumn(string $column, array $data, bool $export): array
     {
         switch ($column) {
             case 'admin_number':
@@ -87,7 +87,7 @@ class GetGridColumnHelper extends \yii\base\BaseObject
                 if (ArrayHelper::getValue($this->columnsData, $column . '.type')) {
 
                     $field = new Field(['input' => ArrayHelper::getValue($this->columnsData, $column), 'model' => $this->model]);
-                    return $field->getListData($column);
+                    return $field->getListData($column, $export);
                 } else {
                     return [
                         'attribute' => $column

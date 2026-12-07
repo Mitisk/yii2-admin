@@ -210,7 +210,7 @@ class Field extends Widget implements FieldInterface
      *
      * @return array
      */
-    public function getListData(string $column): array
+    public function getListData(string $column, bool $export = false): array
     {
         $fieldClass = $this->_buildField();
         $fieldClass->model = $this->model;
@@ -223,12 +223,17 @@ class Field extends Widget implements FieldInterface
             $this->model->registerListField($fieldClass);
         }
 
-        $config = $fieldClass->renderList($column)
+        $config = ($export ? $fieldClass->renderExport($column) : $fieldClass->renderList($column))
             + ['visible' => $fieldClass->canRender()];
         if (!isset($config['label']) && $fieldClass->label) {
             $config['label'] = $fieldClass->label;
         }
         return $config;
+    }
+
+    protected function renderExport(string $column): array
+    {
+        return $this->renderList($column);
     }
 
     /**

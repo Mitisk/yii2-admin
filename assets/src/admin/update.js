@@ -6,7 +6,6 @@
 
     var initial = JSON.parse(root.dataset.state);
     var states = JSON.parse(root.dataset.states);
-    var modes = JSON.parse(root.dataset.modes);
     var buttons = Array.from(root.querySelectorAll('[data-update-mode]'));
     var retryCommand = root.querySelector('[data-update-retry-command]');
     var operation = root.querySelector('[data-update-operation]');
@@ -20,6 +19,8 @@
     var exits = root.querySelector('[data-update-exit]');
     var times = Array.from(root.querySelectorAll('[data-update-time]'));
     var cli = root.querySelector('#update-cli');
+    var logPanel = root.querySelector('[data-update-log-panel]');
+    var packageSearch = root.querySelector('[data-package-search]');
     var timer = null;
     var busy = false;
     var noLogText = emptyMessage.dataset.defaultText;
@@ -49,12 +50,12 @@
         setText(message, state.message || status[2]);
         buttons.forEach(function (button) {
             var retry = button.dataset.updateMode === 'retry-finish';
-            button.hidden = retry && !state.finish_pending;
+            button.hidden = retry && (!state.finish_pending || (logPanel && button.dataset.available !== '1'));
             button.disabled = busy || button.hidden || button.dataset.available !== '1';
         });
-        retryCommand.hidden = !state.finish_pending;
+        if (retryCommand) { retryCommand.hidden = !state.finish_pending; }
 
-        logTitle.textContent = state.status !== 'idle' && modes[state.mode] ? modes[state.mode] : 'Журнал операции';
+        logTitle.textContent = state.status !== 'idle' && state.label ? state.label : 'Журнал операции';
         log.hidden = !hasOutput;
         empty.hidden = hasOutput;
         emptyMessage.textContent = busy ? 'Ожидаем вывод процесса…' : noLogText;
@@ -138,20 +139,32 @@
     }
 
     var lastState = initial;
-    function start(mode) {
+    function start(button) {
         if (busy) { return; }
+        var mode = button.dataset.updateMode;
         var confirmations = {
             update: 'Запустить обновление админки? Во время установки пакетов админка может быть недоступна несколько секунд.',
             'install-content': 'Установить пакет контента и применить миграции?',
-            'install-waf': 'Установить пакет WAF?'
+            'install-waf': 'Установить пакет WAF?',
+            'install-s3': 'Установить AWS SDK для S3?',
+            'install-xlsx': 'Установить библиотеку для экспорта в XLSX?',
+            'update-all': 'Обновить все зависимости в пределах ограничений composer.json?'
         };
-        if (confirmations[mode] && !window.confirm(confirmations[mode])) { return; }
+        var confirmation = mode.startsWith('update-package:')
+            ? 'Обновить ' + mode.slice('update-package:'.length) + ' и его зависимости?'
+            : confirmations[mode];
+        if (confirmation && !window.confirm(confirmation)) { return; }
+        if (logPanel) {
+            logPanel.open = true;
+            logPanel.scrollIntoView({block: 'nearest'});
+        }
         var before = log.textContent;
         var form = new FormData();
         form.append(yii.getCsrfParam(), yii.getCsrfToken());
         form.append('mode', mode);
         paint({
-            status: 'starting', mode: mode, finish_pending: lastState.finish_pending
+            status: 'starting', mode: mode, label: button.getAttribute('aria-label') || button.textContent.trim(),
+            finish_pending: lastState.finish_pending
         }, '');
 
         fetch(root.dataset.startUrl, {
@@ -165,8 +178,8 @@
             lastState = data.state;
             schedulePoll();
         }).catch(function () {
-            paint(lastState, before);
-            message.textContent = 'Сервер не подтвердил запуск. Проверьте статус операции перед повтором.';
+            message.textContent = 'Сервер не подтвердил запуск. Проверяем состояние операции.';
+            schedulePoll();
         });
     }
 
@@ -215,16 +228,29 @@
         var button = event.target.closest('button[data-update-mode]');
         var copyButton = event.target.closest('[data-update-copy]');
         var guideButton = event.target.closest('[data-update-guide]');
-        if (button) { start(button.dataset.updateMode); }
+        if (button) { start(button); }
         if (copyButton) { copy(copyButton); }
         if (guideButton) { showGuide(guideButton.dataset.updateGuide); }
-        if (event.target.closest('[data-update-cli]')) { cli.open = true; }
+        if (cli && event.target.closest('[data-update-cli]')) { cli.open = true; }
     });
     log.addEventListener('scroll', updateLogControls, {passive: true});
     window.addEventListener('resize', updateLogControls);
     logEnd.addEventListener('click', function () { log.scrollTop = log.scrollHeight; log.focus({preventScroll: true}); });
 
-    if (location.hash === '#update-cli') { cli.open = true; }
+    if (cli && (location.hash === '#update-cli' || location.hash.startsWith('#dependency-command-'))) { cli.open = true; }
+    if (packageSearch) {
+        var packageRows = Array.from(root.querySelectorAll('[data-package-row]'));
+        var packageEmpty = root.querySelector('[data-package-empty]');
+        packageSearch.addEventListener('input', function () {
+            var query = packageSearch.value.trim().toLowerCase();
+            var count = 0;
+            packageRows.forEach(function (row) {
+                row.hidden = !row.dataset.packageRow.toLowerCase().includes(query);
+                if (!row.hidden) { count += 1; }
+            });
+            packageEmpty.hidden = count > 0;
+        });
+    }
     paint(initial, log.textContent);
     showFinishedGuide(initial);
     if (busy) {

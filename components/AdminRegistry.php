@@ -47,7 +47,7 @@ final class AdminRegistry
      * Регистрирует или обновляет (по table_name) компонент админки.
      *
      * Обязательные ключи: table_name, model_class, name, alias. Необязательные: admin_label,
-     * can_create (bool), list, data, links, attribute_labels (массивы), default_sort_attribute,
+     * can_create (bool), can_export (bool), list, data, links, attribute_labels (массивы), default_sort_attribute,
      * default_sort_direction, default_page_size, file_path, non_encode (bool), in_menu (bool, по умолчанию false —
      * пункт меню и разрешения роли manager при true создаёт сам AdminModel).
      *
@@ -85,6 +85,9 @@ final class AdminRegistry
 
         if (array_key_exists('default_page_size', $config)) {
             $component->default_page_size = $config['default_page_size'];
+        }
+        if ($component->hasAttribute('can_export') && array_key_exists('can_export', $config)) {
+            $component->can_export = $config['can_export'];
         }
 
         self::saveOrFail($component);

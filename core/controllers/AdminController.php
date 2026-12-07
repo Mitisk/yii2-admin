@@ -4,6 +4,7 @@ namespace Mitisk\Yii2Admin\core\controllers;
 use Mitisk\Yii2Admin\components\AuditService;
 use Mitisk\Yii2Admin\components\BaseController;
 use Mitisk\Yii2Admin\core\components\ListPageSize;
+use Mitisk\Yii2Admin\core\components\XlsxExporter;
 use Mitisk\Yii2Admin\core\models\AdminModel;
 use Mitisk\Yii2Admin\models\AdminModel as ComponentRecord;
 use Yii;
@@ -13,6 +14,7 @@ use yii\filters\VerbFilter;
 use yii\filters\AccessControl;
 use yii\web\BadRequestHttpException;
 use yii\web\ForbiddenHttpException;
+use yii\web\HttpException;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
 
@@ -47,7 +49,7 @@ class AdminController extends BaseController
                 'rules' => [
                     // Просмотр списка и карточки
                     [
-                        'actions' => ['index', 'view', 'page-size'],
+                        'actions' => ['index', 'view', 'page-size', 'export'],
                         'allow' => true,
                         'roles' => ['@'],
                         'matchCallback' => function () {
@@ -100,6 +102,7 @@ class AdminController extends BaseController
                     'delete' => ['POST'],
                     'batch-delete' => ['POST'],
                     'page-size' => ['POST'],
+                    'export' => ['GET'],
                 ],
             ],
         ];
@@ -147,21 +150,42 @@ class AdminController extends BaseController
             \Yii::createObject(['class' => $this->_modelName])
         );
 
-        $filterModel = $model->getModel();
         $query = $this->listQuery($model, Yii::$app->request->getQueryParams());
-        $filterModel->load($query);
-
-        $formName = $filterModel->formName();
-        $filters = $formName === '' ? $query : ($query[$formName] ?? []);
-        $globalSearch = $filters['search'] ?? null;
-
-        $dataProvider = $model->search($globalSearch, $filterModel);
+        $dataProvider = $this->searchList($model, $query);
         $this->configurePagination($model, $dataProvider, $query);
 
         return $this->render($this->actionIndexTemplate, [
             'model' => $model,
             'dataProvider' => $dataProvider,
         ]);
+    }
+
+    public function actionExport(): Response
+    {
+        $model = new AdminModel(Yii::createObject(['class' => $this->_modelName]));
+        if (!$model->canExport()) {
+            throw new ForbiddenHttpException('Экспорт для этой сущности недоступен.');
+        }
+        if (!XlsxExporter::isAvailable()) {
+            throw new HttpException(503, 'Для экспорта в XLSX требуется библиотека OpenSpout.');
+        }
+
+        $query = $this->listQuery($model, Yii::$app->request->getQueryParams());
+        $dataProvider = $this->searchList($model, $query);
+        $this->configureSort($dataProvider, $query);
+
+        return XlsxExporter::download($model, $dataProvider);
+    }
+
+    private function searchList(AdminModel $model, array $query): ActiveDataProvider
+    {
+        $filterModel = $model->getModel();
+        $filterModel->load($query);
+
+        $formName = $filterModel->formName();
+        $filters = $formName === '' ? $query : ($query[$formName] ?? []);
+
+        return $model->search($filters['search'] ?? null, $filterModel);
     }
 
     public function actionPageSize(): Response
@@ -195,11 +219,23 @@ class AdminController extends BaseController
         $pagination->params = $query + ['page-alias' => $model->component->alias];
         $pagination->setPageSize($pageSize);
 
+        $sortParams = array_replace($pagination->params, ['per-page' => $pageSize]);
+        unset($sortParams['page']);
+        $this->configureSort($provider, $sortParams);
+
+        $pagination->totalCount = $provider->getTotalCount();
+        $model->listQuery = array_replace($query, [
+            'page' => $pagination->getPage() + 1,
+            'per-page' => $pageSize,
+        ]);
+        $pagination->params = $model->listQuery + ['page-alias' => $model->component->alias];
+    }
+
+    private function configureSort(ActiveDataProvider $provider, array $params): void
+    {
         $sort = $provider->getSort();
         $sort->sortParam = 'sort';
-        $sort->params = $pagination->params;
-        $sort->params['per-page'] = $pageSize;
-        unset($sort->params['page']);
+        $sort->params = $params;
         if (isset($sort->attributes['id'])) {
             $sort->defaultOrder ??= ['id' => SORT_DESC];
             foreach ($sort->attributes as &$attribute) {
@@ -209,12 +245,6 @@ class AdminController extends BaseController
             unset($attribute);
         }
 
-        $pagination->totalCount = $provider->getTotalCount();
-        $model->listQuery = array_replace($query, [
-            'page' => $pagination->getPage() + 1,
-            'per-page' => $pageSize,
-        ]);
-        $pagination->params = $model->listQuery + ['page-alias' => $model->component->alias];
     }
 
     /** Оставляет только параметры списка, без маршрута и идентификатора записи. */

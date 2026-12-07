@@ -33,6 +33,8 @@ class SelfUpdateService extends Component
     public const PACKAGE = 'mitisk/yii2-admin';
     public const CONTENT_PACKAGE = 'mitisk/yii2-admin-content';
     public const WAF_PACKAGE = 'mitisk/yii2-lightweight-waf';
+    public const S3_PACKAGE = 'aws/aws-sdk-php';
+    public const XLSX_PACKAGE = 'openspout/openspout';
 
     public const PATH_SETTINGS = ['php_path', 'composer_path'];
 
@@ -41,10 +43,16 @@ class SelfUpdateService extends Component
     public const MODE_RETRY_FINISH = 'retry-finish';
     public const MODE_INSTALL_CONTENT = 'install-content';
     public const MODE_INSTALL_WAF = 'install-waf';
+    public const MODE_INSTALL_S3 = 'install-s3';
+    public const MODE_INSTALL_XLSX = 'install-xlsx';
+    public const MODE_UPDATE_ALL = 'update-all';
+    public const MODE_UPDATE_PACKAGE = 'update-package:';
 
     private const INSTALL_PACKAGES = [
         self::MODE_INSTALL_CONTENT => [self::CONTENT_PACKAGE, '^1.0'],
         self::MODE_INSTALL_WAF => [self::WAF_PACKAGE, '^2.3'],
+        self::MODE_INSTALL_S3 => [self::S3_PACKAGE, '^3.0'],
+        self::MODE_INSTALL_XLSX => [self::XLSX_PACKAGE, '^4.24.5 || ^5.0'],
     ];
 
     public const STATUS_IDLE = 'idle';
@@ -148,6 +156,10 @@ class SelfUpdateService extends Component
             $root . '/composer.phar',
             $root . '/composer',
         ];
+        $composerHome = getenv('COMPOSER_HOME');
+        if ($composerHome) {
+            $candidates[] = $composerHome . '/composer.phar';
+        }
         foreach ($this->getPathDirs() as $dir) {
             $candidates[] = $dir . '/composer';
             $candidates[] = $dir . '/composer.phar';
@@ -192,6 +204,12 @@ class SelfUpdateService extends Component
         $path = (string)(getenv('PATH') ?: '');
         $dirs = array_filter(explode(PATH_SEPARATOR, $path));
         return array_values(array_unique($dirs));
+    }
+
+    private function getPowerShell(): ?string
+    {
+        $path = (getenv('SystemRoot') ?: 'C:/Windows') . '/System32/WindowsPowerShell/v1.0/powershell.exe';
+        return is_file($path) ? $path : null;
     }
 
     /**
@@ -289,6 +307,32 @@ class SelfUpdateService extends Component
         return $versions;
     }
 
+    /** @return array<string, string> Типы прямых зависимостей проекта. */
+    public function getDependencyTypes(): array
+    {
+        $manifest = $this->getProjectManifest();
+        return array_fill_keys(array_keys((array)($manifest['require'] ?? [])), 'Прямая')
+            + array_fill_keys(array_keys((array)($manifest['require-dev'] ?? [])), 'Для разработки');
+    }
+
+    public static function getOperationLabel(string $mode): string
+    {
+        if (str_starts_with($mode, self::MODE_UPDATE_PACKAGE)) {
+            return 'Обновление ' . substr($mode, strlen(self::MODE_UPDATE_PACKAGE));
+        }
+        return match ($mode) {
+            self::MODE_UPDATE => 'Обновление пакетов',
+            self::MODE_PREVIEW => 'Проверка обновления',
+            self::MODE_RETRY_FINISH => 'Повтор завершения',
+            self::MODE_INSTALL_CONTENT => 'Установка пакета контента',
+            self::MODE_INSTALL_WAF => 'Установка WAF',
+            self::MODE_INSTALL_S3 => 'Установка AWS SDK для S3',
+            self::MODE_INSTALL_XLSX => 'Установка OpenSpout для XLSX',
+            self::MODE_UPDATE_ALL => 'Обновление всех зависимостей',
+            default => 'Журнал операции',
+        };
+    }
+
     /**
      * Был ли vendor установлен без dev-зависимостей (composer 2 пишет это в installed.json).
      */
@@ -338,9 +382,9 @@ class SelfUpdateService extends Component
 
         $checks[] = [
             'key' => 'os',
-            'ok' => PHP_OS_FAMILY !== 'Windows',
+            'ok' => PHP_OS_FAMILY !== 'Windows' || $this->getPowerShell() !== null,
             'label' => 'Операционная система поддерживает фоновый запуск',
-            'hint' => 'На Windows запустите обновление вручную: php yii admin/update',
+            'hint' => 'PowerShell не найден. Запустите обновление вручную: php yii admin/update.',
         ];
         $checks[] = [
             'key' => 'proc_open',
@@ -537,7 +581,10 @@ class SelfUpdateService extends Component
         }
         $data = (string)stream_get_contents($handle);
         fclose($handle);
-        return $data;
+        if (is_file($log . '.err')) {
+            $data .= (string)file_get_contents($log . '.err', false, null, max(0, filesize($log . '.err') - $maxBytes), $maxBytes);
+        }
+        return substr($data, -$maxBytes);
     }
 
     // ------------------------------------------------------------------
@@ -552,6 +599,7 @@ class SelfUpdateService extends Component
     public function startBackground(string $mode = self::MODE_UPDATE): array
     {
         $this->validateMode($mode);
+        $this->getSelectedPackage($mode);
         $logDir = Yii::getAlias('@runtime') . '/admin-update';
         FileHelper::createDirectory($logDir);
         $lock = fopen($logDir . '/start.lock', 'c');
@@ -585,17 +633,11 @@ class SelfUpdateService extends Component
 
         $php = $this->findPhp();
         $yii = $this->getYiiScript();
+        if ($php === null || $yii === null) {
+            throw new \RuntimeException('Не удалось найти PHP CLI или консольный скрипт yii.');
+        }
         $log = $logDir . '/' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.log';
         file_put_contents($log, '[' . date('Y-m-d H:i:s') . "] Запуск операции из админки...\n");
-
-        $env = '';
-        foreach ($mode === self::MODE_RETRY_FINISH ? [] : $this->getComposerEnv() as $name => $value) {
-            $env .= $name . '=' . escapeshellarg($value) . ' ';
-        }
-
-        $inner = $env . escapeshellarg($php) . ' ' . escapeshellarg($yii)
-            . ' admin/update --from-web=1 --mode=' . escapeshellarg($mode);
-        $cmd = 'nohup env ' . $inner . ' >> ' . escapeshellarg($log) . ' 2>&1 & echo $!';
 
         $state = [
             'status' => self::STATUS_STARTING,
@@ -612,26 +654,49 @@ class SelfUpdateService extends Component
         ];
         $this->saveState($state);
 
-        $descriptors = [
-            0 => ['file', '/dev/null', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['file', '/dev/null', 'a'],
-        ];
-        $process = proc_open($cmd, $descriptors, $pipes, $this->getProjectRoot());
-        if (!is_resource($process)) {
-            $this->updateState(['status' => self::STATUS_FAILED, 'message' => 'Не удалось запустить процесс.', 'finished_at' => time()]);
-            throw new \RuntimeException('Не удалось запустить фоновый процесс.');
-        }
-        $pid = (int)trim((string)stream_get_contents($pipes[1]));
-        fclose($pipes[1]);
-        proc_close($process);
-
-        if ($pid <= 0) {
+        if (!$this->spawnBackground($php, $yii, $mode, $log)) {
             $this->updateState(['status' => self::STATUS_FAILED, 'message' => 'Не удалось запустить процесс.', 'finished_at' => time()]);
             throw new \RuntimeException('Не удалось запустить фоновый процесс.');
         }
         // PID и состояние записывает сам ребёнок. Родитель мог бы перезаписать уже готовый результат.
         return $state;
+    }
+
+    private function spawnBackground(string $php, string $yii, string $mode, string $log): bool
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $quote = static fn (string $value): string => "'" . str_replace("'", "''", $value) . "'";
+            $arguments = '"' . $yii . '" admin/update --from-web=1 --mode=' . $mode;
+            $script = '$ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue";'
+                . ' $worker = Start-Process -WindowStyle Hidden -PassThru'
+                . ' -FilePath ' . $quote($php) . ' -ArgumentList ' . $quote($arguments)
+                . ' -WorkingDirectory ' . $quote($this->getProjectRoot())
+                . ' -RedirectStandardOutput ' . $quote($log)
+                . ' -RedirectStandardError ' . $quote($log . '.err')
+                . '; Write-Output ("yii2admin-pid:" + $worker.Id)';
+            $command = [$this->getPowerShell(), '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+                base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8'))];
+        } else {
+            $command = 'nohup ' . escapeshellarg($php) . ' ' . escapeshellarg($yii)
+                . ' admin/update --from-web=1 --mode=' . escapeshellarg($mode)
+                . ' >> ' . escapeshellarg($log) . ' 2>&1 & echo yii2admin-pid:$!';
+        }
+
+        $process = proc_open($command, [
+            0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['redirect', 1],
+        ], $pipes, $this->getProjectRoot());
+        if (!is_resource($process)) {
+            return false;
+        }
+        $output = trim((string)stream_get_contents($pipes[1]));
+        fclose($pipes[1]);
+        if (proc_close($process) === 0 && preg_match('/^yii2admin-pid:[1-9][0-9]*\r?$/m', $output)) {
+            return true;
+        }
+        file_put_contents($log, $output . PHP_EOL, FILE_APPEND);
+        return false;
     }
 
     /**
@@ -658,12 +723,22 @@ class SelfUpdateService extends Component
         }
 
         $state = $this->getState();
+        if ($state['status'] === self::STATUS_STARTING && (!$fromWeb || $state['mode'] !== $mode)) {
+            fclose($lock);
+            $out('Другая операция уже запускается.');
+            return 2;
+        }
+        if ($fromWeb && $state['status'] !== self::STATUS_STARTING) {
+            fclose($lock);
+            $out('Запуск операции из админки больше не ожидается.');
+            return 2;
+        }
         if ($mode === self::MODE_RETRY_FINISH && !$state['finish_pending']) {
             fclose($lock);
             $out('Нет незавершённых миграций после обновления.');
             return 2;
         }
-        if (!$fromWeb || $state['status'] !== self::STATUS_STARTING) {
+        if (!$fromWeb) {
             // Ручной запуск — заводим новое состояние
             $state = [
                 'status' => self::STATUS_RUNNING,
@@ -695,6 +770,8 @@ class SelfUpdateService extends Component
                 self::MODE_PREVIEW => 'Проверка обновления завершена. План Composer показан в логе.',
                 self::MODE_INSTALL_CONTENT => 'Пакет контента установлен.',
                 self::MODE_INSTALL_WAF => 'Пакет WAF установлен. Подключение на сайте настраивается в web/index.php.',
+                self::MODE_INSTALL_S3 => 'AWS SDK установлен. Подключение S3 настраивается в разделе «Хранилище файлов».',
+                self::MODE_INSTALL_XLSX => 'OpenSpout установлен. Экспорт включается в настройках таблицы каждой сущности.',
                 default => 'Обновление завершено.',
             };
             $this->saveState(array_merge($final, [
@@ -712,14 +789,26 @@ class SelfUpdateService extends Component
         return $exit;
     }
 
-    /**
-     * @param callable(string): void $out
-     */
     private function validateMode(string $mode): void
     {
-        if (!isset(self::INSTALL_PACKAGES[$mode]) && !in_array($mode, [self::MODE_UPDATE, self::MODE_PREVIEW, self::MODE_RETRY_FINISH], true)) {
+        if (!isset(self::INSTALL_PACKAGES[$mode])
+            && !in_array($mode, [self::MODE_UPDATE, self::MODE_PREVIEW, self::MODE_RETRY_FINISH, self::MODE_UPDATE_ALL], true)
+            && !preg_match('~\Aupdate-package:[a-z0-9]+(?:[_.-][a-z0-9]+)*/[a-z0-9]+(?:[_.-][a-z0-9]+)*\z~', $mode)
+        ) {
             throw new \InvalidArgumentException('Неизвестный режим обновления.');
         }
+    }
+
+    private function getSelectedPackage(string $mode): ?string
+    {
+        if (!str_starts_with($mode, self::MODE_UPDATE_PACKAGE)) {
+            return null;
+        }
+        $package = substr($mode, strlen(self::MODE_UPDATE_PACKAGE));
+        if (!array_key_exists($package, $this->getInstalledVersions())) {
+            throw new \InvalidArgumentException('Пакет ' . $package . ' отсутствует среди установленных зависимостей.');
+        }
+        return $package;
     }
 
     private function doRun(callable $out, string $mode): int
@@ -740,7 +829,7 @@ class SelfUpdateService extends Component
             return $this->getState()['finish_pending'] ? $this->runFinish($out) : 0;
         }
 
-        $code = $this->runComposer($out, $mode);
+        $code = $this->runComposer($out, $mode, $this->getSelectedPackage($mode));
         if ($code !== 0 || $mode === self::MODE_PREVIEW) {
             return $code;
         }
@@ -755,7 +844,7 @@ class SelfUpdateService extends Component
     }
 
     /** @param callable(string): void $out */
-    private function runComposer(callable $out, string $mode): int
+    private function runComposer(callable $out, string $mode, ?string $selectedPackage): int
     {
         $root = $this->getProjectRoot();
 
@@ -777,6 +866,10 @@ class SelfUpdateService extends Component
             $manifest = $this->getProjectManifest();
             $constraint = $manifest['require'][$package] ?? $manifest['require-dev'][$package] ?? $defaultConstraint;
             $packages = [$package . ':' . $constraint];
+        } elseif ($selectedPackage !== null) {
+            $packages = [$selectedPackage];
+        } elseif ($mode === self::MODE_UPDATE_ALL) {
+            $packages = [];
         } else {
             $packages = $this->getUpdatePackages();
         }
@@ -793,8 +886,6 @@ class SelfUpdateService extends Component
         }
         if ($preview) {
             array_push($args, '--dry-run', '--no-scripts', '--no-ansi');
-        } elseif ($install === null) {
-            $this->updateState(['finish_pending' => false]);
         }
         $out('');
         $out('> ' . implode(' ', $args));

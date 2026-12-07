@@ -237,6 +237,17 @@ echo $form->field($model, 'file_path')
 
         <?php if ($allColumnsNames) : ?>
 
+        <?php if ($model->hasAttribute('can_export')) : ?>
+            <div class="wg-box mb-20">
+                <h4>Экспорт</h4>
+                <?= $form->field($model, 'can_export', ['template' => "{input}\n{hint}\n{error}"])
+                    ->checkbox()->hint('Выгружает видимые колонки всех записей по текущим фильтрам.') ?>
+                <?php if (!\Mitisk\Yii2Admin\core\components\XlsxExporter::isAvailable()) : ?>
+                    <?= Html::a('Установить библиотеку OpenSpout', ['/admin/components/index', '#' => 'component-xlsx-title']) ?>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+
         <?php if ($model->hasAttribute('default_page_size')) : ?>
             <div class="wg-box mb-20">
                 <h4>Пагинация</h4>
