@@ -12,7 +12,7 @@ use yii\console\controllers\MigrateController;
 
 final class Module extends \yii\base\Module implements BootstrapInterface
 {
-    public const VERSION = '1.9.3';
+    public const VERSION = '1.9.4';
 
     /**
      * Карта «неймспейс => путь/алиас» директорий с моделями приложения.
