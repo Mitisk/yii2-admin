@@ -272,7 +272,7 @@ echo $form->field($model, 'file_path')
                         ['template' => '{input}{error}']
                     )->dropDownList(
                         ArrayHelper::merge(
-                            [null => '--- По умолчанию (PK) ---'],
+                            ['' => '--- По умолчанию (PK) ---'],
                             $dropdownItems
                         ),
                         ['class' => 'tom-select']

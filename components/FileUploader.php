@@ -215,7 +215,7 @@ class FileUploader extends Component
     {
         if ($item == null) {
             $ini = array(
-                (boolean) ini_get('file_uploads'),
+                (bool) ini_get('file_uploads'),
                 (int) ini_get('upload_max_filesize'),
                 (int) ini_get('post_max_size'),
                 (int) ini_get('max_file_uploads'),
@@ -620,8 +620,6 @@ class FileUploader extends Component
                 break;
         }
 
-        imagedestroy($source);
-        imagedestroy($dest);
         clearstatcache(true, $destination);
 
         return array(

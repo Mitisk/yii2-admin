@@ -23,7 +23,7 @@ class GetDetailViewHelper extends \yii\base\BaseObject
     /**
      * @param array $columns Массив настроек колонок из AdminModel
      */
-    public function __construct(array $columns = [], AdminModel $model = null)
+    public function __construct(array $columns = [], ?AdminModel $model = null)
     {
         parent::__construct();
         $this->columns = $columns;

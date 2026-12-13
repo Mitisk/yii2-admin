@@ -37,7 +37,7 @@ class GetGridColumnHelper extends \yii\base\BaseObject
      * @param array $columns Массив колонок из AdminModel
      * @param array $columnsData Массив настроек колонок из AdminModel
      */
-    public function __construct(array $columns = [], array $columnsData = [], AdminModel $model = null)
+    public function __construct(array $columns = [], array $columnsData = [], ?AdminModel $model = null)
     {
         parent::__construct();
         $this->columns = $columns;

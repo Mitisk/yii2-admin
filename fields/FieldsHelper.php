@@ -187,7 +187,7 @@ class FieldsHelper extends BaseObject
         // Добавляем пустое значение, если поле необязательное
         if ($field instanceof SelectField) {
             if (!$field->required && $values) {
-                $values = [null => '---'] + $values;
+                $values = ['' => '---'] + $values;
             }
         }
 

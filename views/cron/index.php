@@ -81,7 +81,7 @@ $statusLabels = [
         <div class="cr-list">
             <?php foreach ($tasks as $task) : ?>
                 <?php
-                $status = $statusLabels[$task->last_status] ?? null;
+                $status = $statusLabels[$task->last_status ?? ''] ?? null;
                 $running = $task->running_since !== null;
                 ?>
                 <div class="cr-card cr-task<?= $task->enabled ? '' : ' is-off' ?>">

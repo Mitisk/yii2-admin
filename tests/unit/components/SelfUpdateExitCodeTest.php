@@ -36,7 +36,6 @@ final class SelfUpdateExitCodeTest extends TestCase
     {
         $service = new SelfUpdateService();
         $exec = new \ReflectionMethod($service, 'exec');
-        $exec->setAccessible(true);
         $lines = [];
         $out = static function (string $line) use (&$lines): void {
             $lines[] = $line;

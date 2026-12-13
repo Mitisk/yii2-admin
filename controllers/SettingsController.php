@@ -281,7 +281,7 @@ class SettingsController extends BaseController
             return ['label' => $r['label'], 'description' => $r['description']];
         }, $settingsBlockModel);
 
-        $emailTemplates = [null => '---'] + ArrayHelper::map(EmailTemplate::find()
+        $emailTemplates = ['' => '---'] + ArrayHelper::map(EmailTemplate::find()
             ->select(['slug', 'name'])
             ->asArray()
             ->all(), 'slug', 'name');
