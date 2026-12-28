@@ -5,8 +5,9 @@ namespace Mitisk\Yii2Admin\widgets;
 use Mitisk\Yii2Admin\models\AdminModel as AdminModelRecord;
 use Mitisk\Yii2Admin\models\AdminWidgetComponent;
 use Mitisk\Yii2Admin\core\models\AdminModel as AdminModelWrapper;
+use Mitisk\Yii2Admin\core\components\ListColumns;
+use Mitisk\Yii2Admin\core\components\ListViews;
 use yii\base\Widget;
-use yii\helpers\ArrayHelper;
 
 /**
  * Виджет центрального компонента на главной админ-странице.
@@ -78,30 +79,36 @@ final class IndexCenterComponentWidget extends Widget
             ]);
         }
 
-        // Достаем фильтры из GET вида ModelFormName.search
-        // GridView отображает данные из DataProvider и поддерживает пагинацию/сортировку/фильтрацию.
-        $formName = $adminModelWrapper->getModel()->formName();
-        $searchParams = ArrayHelper::getValue(\Yii::$app->request->get(), $formName . '.search');
-
-        // Получаем DataProvider через search() и ограничиваем размер страницы.
-        $dataProvider = $adminModelWrapper->search($searchParams);
+        $formName = $realModel->formName();
+        $preset = (int)$userComponent->getAttribute('preset_id');
+        $views = new ListViews($adminModelWrapper);
+        $context = $views->resolve(isset($views->views[$preset]) ? ['preset' => $preset] : []);
+        $adminModelWrapper->listQuery = $context;
+        $params = array_replace_recursive($context, \Yii::$app->request->get());
+        $realModel->load($params);
+        $filters = $formName === '' ? $params : ($params[$formName] ?? []);
+        $dataProvider = $adminModelWrapper->search($filters['search'] ?? null, $realModel);
+        $dataProvider->getSort()->params = $params;
         // Параметр pageSize задает количество элементов на страницу; по умолчанию 20.
         if (isset($dataProvider->pagination)) {
             $dataProvider->pagination->pageSize = 5;
+            $dataProvider->pagination->pageSizeLimit = [5, 5];
         }
 
         // Рендерим GridView с колонками, предоставленными моделью-оберткой.
         // Минимальная конфигурация GridView — передать dataProvider; здесь также передаем filterModel и классы.
+        $adminModelWrapper->preloadRows($dataProvider->getModels());
         $componentHtml = GridView::widget([
             'dataProvider' => $dataProvider,
             'filterModel' => $adminModelWrapper->getModel(),
-            'columns' => $adminModelWrapper->getGridColumns()
+            'columns' => ListColumns::apply($views->columns, $views->layout),
         ]);
 
         // Возвращаем итоговый рендер секции.
         return $this->render('index/center-component', [
             'userComponent' => $componentHtml,
             'userComponentModel' => $adminModelWrapper,
+            'presetName' => $views->views[$views->id]['name'] ?? null,
         ]);
     }
 }

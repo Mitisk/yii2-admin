@@ -413,7 +413,10 @@ class SelectField extends Field
                                 // Если новая модель — заполняем её данными
                                 if ($relModel->isNewRecord) {
                                     $relModel->setAttributes([$relation->link[array_key_first($relation->link)] => $pk]);
-                                    $relModel->save(false); // Сохраняем модель без валидации
+                                    if (!$relModel->save(false)) {
+                                        $this->model->getModel()->addError($this->name, 'Связанная запись не сохранена.');
+                                        return false;
+                                    }
                                 }
 
                                 // Линкуем модель с текущей
@@ -433,7 +436,10 @@ class SelectField extends Field
                                     $filteredKeys[0] => $pk
                                 ]);
 
-                                $relModel->save(false); // Сохраняем модель без валидации
+                                if (!$relModel->save(false)) {
+                                    $this->model->getModel()->addError($this->name, 'Связанная запись не сохранена.');
+                                    return false;
+                                }
                             }
 
                         }

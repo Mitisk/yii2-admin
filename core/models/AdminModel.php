@@ -27,6 +27,10 @@ class AdminModel extends BaseObject
     /** @var array<string, mixed> Параметры списка, из которого открыли запись */
     public array $listQuery = [];
 
+    public array $listLayout = [];
+
+    public ?\Mitisk\Yii2Admin\core\components\FileChanges $fileChanges = null;
+
     public function __construct($model)
     {
         $this->setModel($model);
@@ -139,12 +143,16 @@ class AdminModel extends BaseObject
         $record = ['id' => $this->_model->id] + $alias + $context;
         $return = [
             'index' => ['index'] + $alias + $this->listQuery,
-            'export' => ['export'] + $alias + array_diff_key($this->listQuery, array_flip(['page', 'per-page'])),
+            'export' => ['export'] + $alias + array_diff_key($this->listQuery,
+                array_flip(empty($this->listQuery['preset']) ? ['page', 'per-page'] : ['page'])),
             'create' => ['create'] + $alias + $context,
             'view' => ['view'] + $record,
             'update' => ['update'] + $record,
             'delete' => ['delete'] + $record,
             'batch-delete' => ['batch-delete'] + $alias + $context,
+            'batch' => ['batch'] + $alias + $context,
+            'selection' => ['selection'] + $alias + $context,
+            'list-settings' => ['list-settings'] + $alias + $context,
             'page-size' => ['page-size'] + $alias + $context,
         ];
 
@@ -243,22 +251,38 @@ class AdminModel extends BaseObject
         return $attributes;
     }
 
-    /**
-     * Return grid columns
-     * @return array
-     */
-    public function getGridColumns()
+    /** @var Field[] */
+    private array $listFields = [];
+
+    public function registerListField(Field $field): void
     {
-        return $this->buildGridColumns(false);
+        $this->listFields[] = $field;
+    }
+
+    public function preloadRows(array $rows): void
+    {
+        foreach ($this->listFields as $field) {
+            $field->preloadList($rows);
+        }
+    }
+
+    public function getGridColumns(array $rows = [])
+    {
+        $columns = $this->buildGridColumns(false);
+        if ($rows) {
+            $this->preloadRows($rows);
+        }
+        return $columns;
     }
 
     public function getExportColumns(): array
     {
-        return $this->buildGridColumns(true);
+        return \Mitisk\Yii2Admin\core\components\ListColumns::apply($this->buildGridColumns(true), $this->listLayout);
     }
 
     private function buildGridColumns(bool $export): array
     {
+        $this->listFields = [];
         $helper = new \Mitisk\Yii2Admin\core\components\GetGridColumnHelper(
             json_decode((string)$this->component->list, true) ?? [],
             json_decode((string)$this->component->data, true) ?? [],
@@ -334,7 +358,7 @@ class AdminModel extends BaseObject
     }
 
     /**
-     * Метод для поиска по всем полям модели.
+     * Поиск в списке и экспорте с учётом настроек компонента.
      *
      * @param string|null $text Глобальный поисковой запрос
      * @param \yii\db\ActiveRecord|null $filterModel Модель с загруженными фильтрами колонок
@@ -362,13 +386,9 @@ class AdminModel extends BaseObject
         ]);
 
         // Глобальный поиск
-        if ($text && is_string($text)) {
-            $searchValue = trim($text);
-            if (!empty($searchValue)) {
-                $query->andFilterWhere(
-                    ['or', ...$this->buildSearchConditions($searchValue)]
-                );
-            }
+        if (is_string($text) && trim($text) !== '') {
+            $conditions = $this->buildSearchConditions(trim($text));
+            $query->andWhere($conditions ? ['or', ...$conditions] : '0=1');
         }
 
         // Фильтры колонок
@@ -523,7 +543,7 @@ class AdminModel extends BaseObject
         $value,
         $tableSchema
     ): void {
-        $ops = \Yii::$app->request->get('_df_op', []);
+        $ops = $this->listQuery['_df_op'] ?? \Yii::$app->request->get('_df_op', []);
         $op = $ops[$attribute] ?? '=';
         if (!in_array($op, ['=', '>=', '<='], true)) {
             $op = '=';
@@ -578,7 +598,7 @@ class AdminModel extends BaseObject
     }
 
     /**
-     * Генерирует массив условий для поиска по всем полям модели.
+     * Без настройки сохраняется поиск подстроки по всем атрибутам.
      *
      * @param string $searchValue Значение для поиска
      * @return array Массив условий
@@ -586,8 +606,20 @@ class AdminModel extends BaseObject
     protected function buildSearchConditions($searchValue)
     {
         $conditions = [];
+        $fields = $this->component->getSearchFields();
         foreach ($this->_model->attributes() as $attribute) {
-            $conditions[] = ['like', $attribute, $searchValue];
+            $mode = $fields ? ($fields[$attribute] ?? null) : 'contains';
+            if ($mode === 'exact') {
+                $column = $this->_model::getTableSchema()->columns[$attribute] ?? null;
+                if ($column && $column->phpType === 'integer' && !preg_match('/^[+-]?\d+$/D', $searchValue)) {
+                    continue;
+                }
+                $conditions[] = [$attribute => $searchValue];
+            } elseif ($mode === 'prefix') {
+                $conditions[] = ['like', $attribute, addcslashes($searchValue, '\\%_') . '%', false];
+            } elseif ($mode === 'contains') {
+                $conditions[] = ['like', $attribute, $searchValue];
+            }
         }
         return $conditions;
     }

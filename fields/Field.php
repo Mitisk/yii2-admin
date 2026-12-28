@@ -217,14 +217,15 @@ class Field extends Widget implements FieldInterface
 
         // Регистрируем конкретное поле, чтобы модель могла пакетно
         // предзагрузить его данные до рендеринга строк (анти-N+1).
-        if (is_object($this->model)
+        $visible = $fieldClass->canRender();
+        if ($visible && is_object($this->model)
             && method_exists($this->model, 'registerListField')
         ) {
             $this->model->registerListField($fieldClass);
         }
 
         $config = ($export ? $fieldClass->renderExport($column) : $fieldClass->renderList($column))
-            + ['visible' => $fieldClass->canRender()];
+            + ['visible' => $visible];
         if (!isset($config['label']) && $fieldClass->label) {
             $config['label'] = $fieldClass->label;
         }
@@ -319,6 +320,27 @@ class Field extends Widget implements FieldInterface
         return $field instanceof PostedField
             && !filter_var($field->readonly, FILTER_VALIDATE_BOOLEAN)
             && $field->canRender();
+    }
+
+    /** Допускаем только одиночные поля, которые можно менять без обработки связей. */
+    public function batchOptions(): ?array
+    {
+        $field = $this->_buildField();
+        if (!$field->canRender() || filter_var($field->readonly, FILTER_VALIDATE_BOOLEAN)) {
+            return null;
+        }
+        if ($field instanceof PostedField) {
+            return ['kind' => 'choice', 'values' => [1 => 'Активно', 0 => 'Неактивно']];
+        }
+        if ($field instanceof SelectField && !$field->multiple && !$field->publicSaveMethod) {
+            $values = FieldsHelper::getValues($field);
+            unset($values['']);
+            return $values ? ['kind' => 'choice', 'values' => $values] : null;
+        }
+        if ($field instanceof UserField && Yii::$app->user->can('viewUsers')) {
+            return ['kind' => 'user'];
+        }
+        return null;
     }
 
     /**
@@ -555,6 +577,9 @@ class Field extends Widget implements FieldInterface
         $fieldClass = $this->_buildField();
         $fieldClass->model = $this->model;
 
+        if (!$fieldClass->canRender() || filter_var($fieldClass->readonly, FILTER_VALIDATE_BOOLEAN)) {
+            return true;
+        }
         return $fieldClass->save();
     }
 

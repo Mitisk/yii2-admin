@@ -9,6 +9,8 @@ npx --yes esbuild src/admin-bar/blocks.js --minify --target=es2017 --legal-comme
 npx --yes esbuild src/admin-bar/bar.css   --minify --outfile=admin-bar/css/admin-bar.min.css
 # Умолчания для обычной разметки в рабочей области админки (AppAsset)
 npx --yes esbuild src/admin/base.css      --minify --outfile=css/base.min.css
+npx --yes esbuild src/admin/grid-selection.js --minify --target=es2017 --legal-comments=none --outfile=js/grid-selection.min.js
+npx --yes esbuild src/admin/record-list.css --minify --outfile=css/record-list.min.css
 # Вход в админку: шаги логин → пароль → код (LoginAsset)
 npx --yes esbuild src/admin/login.js      --minify --target=es2017 --legal-comments=none --outfile=js/login.min.js
 npx --yes esbuild src/admin/login.css     --minify --outfile=css/login-steps.min.css

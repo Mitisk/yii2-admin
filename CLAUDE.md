@@ -331,6 +331,7 @@ class Product extends ActiveRecord
 | `attribute_labels` | JSON `{"attr": "Подпись"}` — переопределяет `attributeLabels()` модели. |
 | `file_path` | Серверный путь для файлов именно этого компонента, напр. `/web/uploads/products/`. Если задан — файлы хранятся локально по этому пути, минуя глобальное хранилище. |
 | `default_page_size` | Число записей на странице списка. Доступны 20, 50 и 100, по умолчанию 20. Настраивается на вкладке «Таблица (Grid)» и включается в экспорт миграции. |
+| `search_fields` | Карта столбцов и режимов поиска в списке и XLSX. Режимы `contains`, `prefix`, `exact`. Пустой массив возвращает поиск подстроки по всем атрибутам. |
 | `list` | JSON-конфиг колонок таблицы (§3.4). **Если пусто — таблица будет без колонок.** |
 | `data` | JSON-конфиг формы/холста (§3.5). **Если пусто — форма пустая.** |
 | `links` | JSON-пул ссылок-кнопок (§3.8). |
@@ -1854,6 +1855,16 @@ functional для `/admin/*` нужен ещё `request.isConsoleRequest = false
 | `Mitisk\Yii2Admin\models\Page`, `components\PageService` (`Yii::$app->pages`), `components\PageUrlRule`, `enums\PageStatus`, `components\content\ShortcodeService` | страницы раздела «Контент», шорткоды (§9c) |
 | `Mitisk\Yii2Admin\models\AdminUser` | пользователь админки, RBAC-трейт (`assignRole`, `revokeRole`, `can`) |
 | `Mitisk\Yii2Admin\models\LoginForm`, `components\MfaHelper`, `components\MfaSetup` | вход по шагам, код из приложения, подключение приложения (§9e) |
+
+### Представления и массовая правка (1.10.0)
+
+Сохранённые представления и персональные настройки таблиц обслуживают классы ListViews и ListColumns.
+Таблицы admin_list_view и admin_list_state хранят представления и персональные настройки.
+Поле admin_widget_component.preset_id связывает виджет на главной с сохранённым представлением.
+POST list-settings сохраняет настройки, POST selection возвращает id по фильтру,
+POST batch принимает selection (JSON-массив id), operation и value. Пользовательские действия
+регистрируются в Module::$batchActions по классу модели. Пример и права описаны в README.
+Интерфейс списка собирается из assets/src/admin/grid-selection.js и record-list.css.
 
 ### URL-схема компонента
 `/admin/<alias>/` список · `/admin/<alias>/create/` · `/admin/<alias>/update/?id=N` ·

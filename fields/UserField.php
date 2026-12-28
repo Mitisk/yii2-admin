@@ -33,6 +33,41 @@ class UserField extends Field
      */
     private const BASE_ROLES = ['guest', 'user'];
 
+    private ?array $users = null;
+    private array $rolesByUser = [];
+
+    public function preloadList(array $models): void
+    {
+        $ids = array_unique(array_filter(array_column($models, $this->name)));
+        $this->users = $ids ? AdminUser::find()->where(['id' => $ids])->indexBy('id')->all() : [];
+        $this->rolesByUser = [];
+        $auth = Yii::$app->authManager;
+        if (!$this->users || !$auth) {
+            return;
+        }
+        // Сохраняем поведение нестандартных менеджеров RBAC.
+        if (get_class($auth) !== \yii\rbac\DbManager::class) {
+            foreach (array_keys($this->users) as $id) {
+                $this->rolesByUser[$id] = self::_getRoles((int)$id);
+            }
+            return;
+        }
+
+        $defaults = array_diff(array_keys($auth->getDefaultRoleInstances()), self::BASE_ROLES);
+        $this->rolesByUser = array_fill_keys(array_keys($this->users), $defaults);
+        $roles = (new \yii\db\Query())->select(['a.user_id', 'a.item_name'])
+            ->from(['a' => $auth->assignmentTable])
+            ->innerJoin(['i' => $auth->itemTable], '[[a.item_name]] = [[i.name]]')
+            ->where(['a.user_id' => array_map('strval', $ids), 'i.type' => \yii\rbac\Item::TYPE_ROLE])
+            ->all($auth->db);
+        foreach ($roles as $role) {
+            if (!in_array($role['item_name'], self::BASE_ROLES, true)
+                && !in_array($role['item_name'], $defaults, true)) {
+                $this->rolesByUser[$role['user_id']][] = $role['item_name'];
+            }
+        }
+    }
+
     /**
      * Returns meaningful roles for a user, excluding base RBAC aliases.
      *
@@ -71,12 +106,12 @@ class UserField extends Field
                 if (!$userId) {
                     return '-';
                 }
-                $user = AdminUser::findOne($userId);
+                $user = $this->users === null ? AdminUser::findOne($userId) : ($this->users[$userId] ?? null);
                 if (!$user) {
                     return Html::encode((string)$userId);
                 }
 
-                $roles = self::_getRoles($user->id);
+                $roles = $this->rolesByUser[$userId] ?? self::_getRoles($user->id);
 
                 $avatar = Html::img(
                     $user->getAvatar(),

@@ -248,6 +248,38 @@ echo $form->field($model, 'file_path')
             </div>
         <?php endif; ?>
 
+        <?php if ($model->hasAttribute('search_fields') && $modelInstance instanceof \yii\db\ActiveRecord) : ?>
+            <?php
+            $searchFields = $model->getSearchFields();
+            $this->registerJs(<<<'JS'
+                (() => {
+                    const box = document.getElementById('component-search-fields');
+                    const refresh = () => {
+                        const count = Array.from(box.querySelectorAll('select')).filter(field => field.value).length;
+                        box.querySelector('[data-search-count]').textContent = count ? 'выбрано полей ' + count : 'все поля';
+                    };
+                    box.addEventListener('change', refresh);
+                    refresh();
+                })();
+            JS);
+            ?>
+            <details id="component-search-fields" class="wg-box mb-20" <?= $model->hasErrors('search_fields') ? 'open' : '' ?>>
+                <summary class="body-title">Поиск по записям · <span data-search-count aria-live="polite"></span></summary>
+                <p class="body-text mt-10 mb-10">Выберите режим для каждого нужного поля. Если оставить все поля пустыми, поиск по подстроке охватит все столбцы. Эти же правила действуют при экспорте.</p>
+                <?= \yii\helpers\Html::error($model, 'search_fields') ?>
+                <div class="row">
+                    <?php foreach (array_intersect_key($dropdownItems, $modelInstance::getTableSchema()->columns) as $name => $label) : ?>
+                        <div class="col-md-6 mb-15">
+                            <?= \yii\helpers\Html::label(\yii\helpers\Html::encode($label), 'search-field-' . $name, ['class' => 'body-title mb-10']) ?>
+                            <?= \yii\helpers\Html::dropDownList($model->formName() . '[search_fields][' . $name . ']',
+                                $searchFields[$name] ?? '', ['' => 'Не выбрано'] + $model::SEARCH_MODES,
+                                ['id' => 'search-field-' . $name, 'class' => 'form-select']) ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </details>
+        <?php endif ?>
+
         <?php if ($model->hasAttribute('default_page_size')) : ?>
             <div class="wg-box mb-20">
                 <h4>Пагинация</h4>

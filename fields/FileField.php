@@ -2,7 +2,6 @@
 namespace Mitisk\Yii2Admin\fields;
 
 use Mitisk\Yii2Admin\models\File;
-use yii\db\Expression;
 use yii\helpers\ArrayHelper;
 use yii\helpers\Html;
 use yii\helpers\StringHelper;
@@ -14,12 +13,37 @@ class FileField extends Field
     /** @var boolean Мультизагрузка */
     public $multiple;
 
+    private ?array $filesByRecord = null;
+
+    public function preloadList(array $models): void
+    {
+        $this->filesByRecord = [];
+        if (!$models) {
+            return;
+        }
+        $files = File::find()->where([
+            'class_name' => get_class(reset($models)),
+            'item_id' => array_column($models, 'id'),
+            'field_name' => $this->name,
+        ])->all();
+        foreach ($files as $file) {
+            $this->filesByRecord[$file->item_id][] = $file;
+        }
+    }
+
+    private function listFiles($record): array
+    {
+        return $this->filesByRecord === null
+            ? FieldsHelper::getFiles($record, $this->name)
+            : ($this->filesByRecord[$record->id] ?? []);
+    }
+
     protected function renderExport(string $column): array
     {
         return [
             'attribute' => $column,
             'value' => function ($record): string {
-                $files = FieldsHelper::getFiles($record, $this->name);
+                $files = $this->listFiles($record);
                 $urls = $files === []
                     ? [$this->_resolveAttributeUrl($record)]
                     : array_map(static fn (File $file) => $file->getUrl(), $files);
@@ -43,7 +67,7 @@ class FileField extends Field
             'filter' => ['' => '---', '1' => 'Есть', '0' => 'Нет'],
             'value' => function ($data) use ($column, $maxVisible) {
                 /** @var File[] $files */
-                $files = FieldsHelper::getFiles($data, $this->name);
+                $files = $this->listFiles($data);
 
                 // Fallback: значение хранится в атрибуте модели
                 if (empty($files)) {
@@ -348,6 +372,12 @@ class FileField extends Field
     public function save() : bool
     {
         $files = UploadedFile::getInstances($this->model->getModel(), $this->name);
+        foreach ($files as $upload) {
+            if ($upload->hasError) {
+                $this->model->getModel()->addError($this->name, 'Файл не загружен. Повторите загрузку.');
+                return false;
+            }
+        }
 
         $FileUploaderList = \Yii::$app->request->post('FileUploader');
 
@@ -357,53 +387,19 @@ class FileField extends Field
             ArrayHelper::map(ArrayHelper::getValue($FileUploaderList, $this->name), 'id', 'alt') :
             [];
 
-        //Сохраняем изменения в alt атрибутах
-        if($allFiles) {
-            try {
-                // Готовим выражение для CASE WHEN
-                $caseExpression = new Expression(
-                    'CASE ' . implode(' ', array_map(function ($id, $value) {
-                        return "WHEN id = $id THEN :alt_$id";
-                    }, array_keys($allFiles), $allFiles)) . ' ELSE alt_attribute END'
-                );
-
-                // Подготовка параметров для привязки значений
-                $params = [];
-                foreach ($allFiles as $id => $value) {
-                    $params[":alt_$id"] = $value;
+        $record = $this->model->getModel();
+        foreach (FieldsHelper::getFiles($record, $this->name) as $existing) {
+            if (!array_key_exists($existing->id, $allFiles)) {
+                if (!$this->removeFile($existing)) {
+                    $record->addError($this->name, 'Не удалось удалить файл.');
+                    return false;
                 }
-
-                // Выполняем массовое обновление
-                File::updateAll(
-                    ['alt_attribute' => $caseExpression],
-                    ['id' => array_keys($allFiles)],
-                    $params
-                );
-            } catch (\Exception $e) {}
-
-            // Удаляем записи, которые не находятся в массиве $allFiles
-            $toDelete = File::find()->where([
-                'and',
-                ['class_name' => get_class($this->model->getModel())],
-                ['item_id' => $this->model->getModel()->id],
-                ['field_name' => $this->name],
-                ['not in', 'id', array_keys($allFiles)]
-            ])->all();
-
-            foreach ($toDelete as $file) {
-                $file->delete();
-            }
-        } else {
-            // Удаляем все записи, которые привязаны к этому полю
-            $toDelete = File::find()->where([
-                'and',
-                ['class_name' => get_class($this->model->getModel())],
-                ['item_id' => $this->model->getModel()->id],
-                ['field_name' => $this->name]
-            ])->all();
-
-            foreach ($toDelete as $file) {
-                $file->delete();
+            } elseif ($existing->alt_attribute !== $allFiles[$existing->id]) {
+                $existing->alt_attribute = $allFiles[$existing->id];
+                if (!$existing->save(true, ['alt_attribute'])) {
+                    $record->addError($this->name, 'Не удалось сохранить описание файла.');
+                    return false;
+                }
             }
         }
 
@@ -447,6 +443,13 @@ class FileField extends Field
                 }
 
                 if ($savedPath !== false) {
+                    $rollbackPath = $savedPath;
+                    if ($storageType === 'local') {
+                        $rollbackPath = $componentFilePath
+                            ? \Yii::getAlias('@app') . '/' . ltrim($savedPath, '/')
+                            : $storage->localPath($filename);
+                    }
+                    $this->model->fileChanges?->added($rollbackPath, $storageType);
                     $fileModel = new File();
                     $fileModel->class_name = get_class(
                         $this->model->getModel()
@@ -481,16 +484,17 @@ class FileField extends Field
                                 $this->name,
                                 $fileModel->id
                             );
-                            $relatedModel->save(
-                                false,
-                                [$this->name]
-                            );
+                            if (!$relatedModel->save(false, [$this->name])) {
+                                $relatedModel->addError($this->name, 'Не удалось привязать файл.');
+                                return false;
+                            }
                         }
                     } else {
                         $this->model->getModel()->addError(
                             $this->name,
                             'Ошибка при сохранении записи файла в БД'
                         );
+                        return false;
                     }
                 } else {
                     $this->model->getModel()->addError(
@@ -563,7 +567,7 @@ class FileField extends Field
 
             /** @var File[] $files */
             foreach ($files as $file) {
-                if ($file->delete()) {
+                if ($this->removeFile($file)) {
                     $i++;
                 }
             }
@@ -576,5 +580,10 @@ class FileField extends Field
             }
         }
         return true;
+    }
+
+    private function removeFile(File $file): bool
+    {
+        return $this->model->fileChanges?->remove($file) ?? (bool)$file->delete();
     }
 }

@@ -10,7 +10,7 @@ use yii\widgets\ActiveForm;
 $formModel = $model->getModel();
 
 $form = ActiveForm::begin([
-    'id' => get_class($formModel),
+    'id' => 'admin-record-form',
     'fieldConfig' => [
         'template' => "{label}\n{input}\n{error}",
         'labelOptions' => ['class' => 'body-title mb-10'],
@@ -19,6 +19,7 @@ $form = ActiveForm::begin([
     ],
     'options' => [
         'class' => 'row',
+        'data-record-form' => '1',
         'style' => 'row-gap: 25px',
         'enctype' => 'multipart/form-data'
     ]
@@ -42,7 +43,7 @@ foreach ($model->getFormFields() as $value) {
             ]) ?>
         </div>
         <div>
-            <?= !$formModel->isNewRecord ? Html::a('Удалить', ['delete', 'id' => $formModel->id], [
+            <?= !$formModel->isNewRecord && $model->canDelete() ? Html::a('Удалить', $model->getUrls('delete'), [
                 'class' => 'tf-button tf-button-danger w208',
                 'data-confirm' => 'Вы уверены, что хотите удалить этот элемент?',
                 'data-method' => 'post',
@@ -51,3 +52,25 @@ foreach ($model->getFormFields() as $value) {
     </div>
 </div>
 <?php ActiveForm::end() ?>
+<?php
+$this->registerJs(<<<'JS'
+(() => {
+    const form = document.querySelector('form[data-record-form]');
+    if (!form) return;
+    const state = () => JSON.stringify(Array.from(new FormData(form), ([key, value]) =>
+        [key, value instanceof File ? [value.name, value.size, value.lastModified] : value]));
+    const original = state();
+    const warn = event => {
+        if (original === state()) return;
+        event.preventDefault();
+        event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    $(form).on('beforeSubmit', () => window.removeEventListener('beforeunload', warn));
+    form.addEventListener('submit', event => {
+        if (!event.defaultPrevented) window.removeEventListener('beforeunload', warn);
+    });
+    window.addEventListener('pageshow', () => window.addEventListener('beforeunload', warn));
+})();
+JS);
+?>

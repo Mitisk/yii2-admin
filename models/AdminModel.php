@@ -26,11 +26,18 @@ use yii\helpers\ArrayHelper;
  * @property string $default_sort_attribute
  * @property int $default_sort_direction
  * @property int $default_page_size
+ * @property array|string|null $search_fields
  * @property string|array|null $links JSON-массив пользовательских ссылок-кнопок
  *
  */
 class AdminModel extends \yii\db\ActiveRecord
 {
+    public const SEARCH_MODES = [
+        'contains' => 'Содержит',
+        'exact' => 'Точное совпадение',
+        'prefix' => 'Начинается с',
+    ];
+
     /** @var bool Можно ли просматривать записи */
     public $can_view = true;
 
@@ -81,8 +88,36 @@ class AdminModel extends \yii\db\ActiveRecord
         if ($this->hasAttribute('can_export')) {
             $rules[] = ['can_export', 'boolean'];
         }
+        if ($this->hasAttribute('search_fields')) {
+            $rules[] = ['search_fields', 'validateSearchFields', 'skipOnEmpty' => false];
+        }
 
         return $rules;
+    }
+
+    public function getSearchFields(): array
+    {
+        $value = $this->getAttribute('search_fields');
+        $fields = is_array($value) ? $value : json_decode((string)$value, true);
+        return is_array($fields) ? array_filter($fields, static fn ($v) => $v !== '') : [];
+    }
+
+    public function validateSearchFields(string $attribute): void
+    {
+        if (!$this->isAttributeChanged($attribute) || $this->search_fields === null) {
+            return;
+        }
+        if (!is_array($this->search_fields)) {
+            $this->addError($attribute, 'Ожидается список полей поиска.');
+            return;
+        }
+        $columns = Yii::$app->db->schema->getTableSchema($this->table_name)?->columns ?? [];
+        foreach ($this->getSearchFields() as $name => $mode) {
+            if (!isset($columns[$name]) || !is_string($mode) || !isset(self::SEARCH_MODES[$mode])) {
+                $this->addError($attribute, 'Проверьте поля и режимы поиска.');
+                break;
+            }
+        }
     }
 
     public function afterFind()
@@ -140,6 +175,10 @@ class AdminModel extends \yii\db\ActiveRecord
     }
 
     public function beforeSave($insert) {
+        if (is_array($this->getAttribute('search_fields'))) {
+            $fields = $this->getSearchFields();
+            $this->search_fields = $fields ? json_encode($fields, JSON_THROW_ON_ERROR) : null;
+        }
         // data — JSON холста формы: массив кодируем, валидный JSON приводим к компактному виду.
         // Экранированные \n и \\ внутри строк (подсказки, пути) сохраняются как есть.
         if (is_array($this->data)) {

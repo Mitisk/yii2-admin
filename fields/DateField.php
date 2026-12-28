@@ -60,13 +60,12 @@ class DateField extends Field
      */
     private static function _buildDateFilter(
         string $formName,
-        string $column
+        string $column,
+        array $query
     ): string {
         $opName = '_df_op[' . $column . ']';
-        $opVal = \Yii::$app->request->get('_df_op')[$column]
-            ?? '=';
-        $dateVal = \Yii::$app->request->get($formName)[$column]
-            ?? '';
+        $opVal = $query['_df_op'][$column] ?? '=';
+        $dateVal = $formName === '' ? ($query[$column] ?? '') : ($query[$formName][$column] ?? '');
 
         $ops = ['=' => '=', '>=' => '≥', '<=' => '≤'];
         $btns = '';
@@ -84,7 +83,7 @@ class DateField extends Field
             . Html::encode($opName) . '" value="'
             . Html::encode($opVal) . '" class="date-op-hidden">'
             . '<input type="date" class="form-control" name="'
-            . Html::encode($formName . '[' . $column . ']')
+            . Html::encode($formName === '' ? $column : $formName . '[' . $column . ']')
             . '" value="' . Html::encode($dateVal) . '">'
             . '</div>';
     }
@@ -93,7 +92,8 @@ class DateField extends Field
     {
         $withTime = (bool)$this->withTime;
         $formName = $this->model->getModel()->formName();
-        $filterHtml = self::_buildDateFilter($formName, $column);
+        $filterHtml = self::_buildDateFilter($formName, $column,
+            $this->model->listQuery ?: \Yii::$app->request->getQueryParams());
 
         return [
             'attribute' => $column,

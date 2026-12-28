@@ -35,13 +35,14 @@ $pageLink = static function (int $number, string $label, string $description) us
 $numberWindow = min(max(2, $page - 1), $pageCount - 3);
 $pageNumbers = $pageCount > 7 ? [1, ...range($numberWindow, $numberWindow + 2), $pageCount] : range(1, max(1, $pageCount));
 
+$canonical = \yii\helpers\Json::htmlEncode(\yii\helpers\Url::to($filterRoute));
 $this->registerJs(<<<JS
     document.getElementById('crud-page-size').addEventListener('change', function () {
         this.form.requestSubmit();
     });
-    const listUrl = new URL(window.location.href);
+    const listUrl = new URL($canonical, window.location.href);
     listUrl.searchParams.set('per-page', $pageSize);
-    if ($page > 1 || listUrl.searchParams.has('page')) {
+    if ($page > 1 || new URL(window.location.href).searchParams.has('page')) {
         listUrl.searchParams.set('page', $page);
     }
     if (listUrl.href !== window.location.href) {

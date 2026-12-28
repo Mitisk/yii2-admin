@@ -100,7 +100,7 @@ final class XlsxExporter
         $query = clone $provider->query;
         $query->limit(null)->offset(null)->addOrderBy($provider->getSort()->getOrders());
         $index = 0;
-        foreach ($query->each(250, $provider->db) as $record) {
+        foreach (self::records($query, $provider, $model) as $record) {
             $key = $record instanceof BaseActiveRecord ? $record->getPrimaryKey() : $index;
             $values = [];
             foreach ($columns as $column) {
@@ -115,6 +115,14 @@ final class XlsxExporter
             }
             yield $values;
             ++$index;
+        }
+    }
+
+    private static function records($query, ActiveDataProvider $provider, AdminModel $model): Generator
+    {
+        foreach ($query->batch(250, $provider->db) as $rows) {
+            $model->preloadRows($rows);
+            yield from $rows;
         }
     }
 

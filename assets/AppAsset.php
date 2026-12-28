@@ -25,7 +25,6 @@ class AppAsset extends PackageAsset
         'js/bootstrap.min.js',
         'js/bootstrap-select.min.js',
         'js/main.min.js',
-        'js/grid-selection.min.js',
         'js/admin-link-ajax.min.js',
     ];
 

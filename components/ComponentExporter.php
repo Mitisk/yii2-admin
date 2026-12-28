@@ -40,6 +40,9 @@ final class ComponentExporter
             $config['can_export'] = (bool) $component->can_export;
         }
         $config['in_menu'] = (bool) $component->in_menu;
+        if ($component->hasAttribute('search_fields')) {
+            $config['search_fields'] = $component->getSearchFields();
+        }
         if ($component->non_encode) {
             $config['non_encode'] = true;
         }

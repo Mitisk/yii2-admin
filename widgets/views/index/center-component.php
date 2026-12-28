@@ -7,7 +7,9 @@
 <?php if ($userComponent): ?>
     <div class="wg-box">
         <div class="flex items-center justify-between">
-            <h5><?= $userComponentModel->getComponentName() ?></h5>
+            <h5><?= \yii\helpers\Html::a(\yii\helpers\Html::encode($userComponentModel->getComponentName()
+                . (isset($presetName) ? ' · ' . $presetName : '')),
+                ['/admin/core/index', 'page-alias' => $userComponentModel->component->alias] + $userComponentModel->listQuery) ?></h5>
         </div>
         <?php
         // Пагинация/сортировка/фильтры грида обновляют только виджет,

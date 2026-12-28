@@ -3,7 +3,10 @@ namespace Mitisk\Yii2Admin\core\controllers;
 
 use Mitisk\Yii2Admin\components\AuditService;
 use Mitisk\Yii2Admin\components\BaseController;
+use Mitisk\Yii2Admin\core\components\BatchEditor;
+use Mitisk\Yii2Admin\core\components\ListViews;
 use Mitisk\Yii2Admin\core\components\ListPageSize;
+use Mitisk\Yii2Admin\core\components\RecordWriter;
 use Mitisk\Yii2Admin\core\components\XlsxExporter;
 use Mitisk\Yii2Admin\core\models\AdminModel;
 use Mitisk\Yii2Admin\models\AdminModel as ComponentRecord;
@@ -49,7 +52,7 @@ class AdminController extends BaseController
                 'rules' => [
                     // Просмотр списка и карточки
                     [
-                        'actions' => ['index', 'view', 'page-size', 'export'],
+                        'actions' => ['index', 'view', 'page-size', 'export', 'list-settings', 'selection', 'batch'],
                         'allow' => true,
                         'roles' => ['@'],
                         'matchCallback' => function () {
@@ -101,6 +104,9 @@ class AdminController extends BaseController
                 'actions' => [
                     'delete' => ['POST'],
                     'batch-delete' => ['POST'],
+                    'batch' => ['POST'],
+                    'selection' => ['POST'],
+                    'list-settings' => ['POST'],
                     'page-size' => ['POST'],
                     'export' => ['GET'],
                 ],
@@ -150,13 +156,15 @@ class AdminController extends BaseController
             \Yii::createObject(['class' => $this->_modelName])
         );
 
-        $query = $this->listQuery($model, Yii::$app->request->getQueryParams());
+        $views = new ListViews($model);
+        $query = $views->resolve($this->listQuery($model, Yii::$app->request->getQueryParams()), true);
         $dataProvider = $this->searchList($model, $query);
         $this->configurePagination($model, $dataProvider, $query);
 
         return $this->render($this->actionIndexTemplate, [
             'model' => $model,
             'dataProvider' => $dataProvider,
+            'views' => $views,
         ]);
     }
 
@@ -170,11 +178,69 @@ class AdminController extends BaseController
             throw new HttpException(503, 'Для экспорта в XLSX требуется библиотека OpenSpout.');
         }
 
-        $query = $this->listQuery($model, Yii::$app->request->getQueryParams());
+        $query = (new ListViews($model))->resolve($this->listQuery($model, Yii::$app->request->getQueryParams()));
         $dataProvider = $this->searchList($model, $query);
         $this->configureSort($dataProvider, $query);
 
         return XlsxExporter::download($model, $dataProvider);
+    }
+
+    public function actionListSettings(): Response
+    {
+        $model = new AdminModel(Yii::createObject($this->_modelName));
+        $views = new ListViews($model);
+        $query = $views->resolve($this->listQuery($model, Yii::$app->request->get('list')));
+        $post = Yii::$app->request->post();
+        if (($post['operation'] ?? null) === 'width') {
+            return $this->asJson($views->resize($post['column'] ?? null, $post['width'] ?? null));
+        }
+        $model->listQuery = Yii::$app->db->transaction(static fn () => $views->change($post, $query));
+        Yii::$app->session->setFlash('success', match ($post['operation']) {
+            'dashboard' => 'На главной обновлён виджет раздела.',
+            'delete' => 'Представление удалено.',
+            'layout', 'reset' => 'Настройки таблицы сохранены.',
+            'default' => 'Представление по умолчанию изменено.',
+            default => 'Представление сохранено.',
+        });
+        return $this->redirect($model->getUrls('index'), 303);
+    }
+
+    public function actionSelection(): Response
+    {
+        $model = new AdminModel(Yii::createObject($this->_modelName));
+        $query = (new ListViews($model))->resolve($this->listQuery($model, Yii::$app->request->get('list')));
+        $provider = $this->searchList($model, $query);
+        return $this->asJson(['ids' => array_map('strval', $provider->query->select('id')->column())]);
+    }
+
+    public function actionBatch(): Response
+    {
+        $model = new AdminModel(Yii::createObject($this->_modelName));
+        $views = new ListViews($model);
+        $model->listQuery = $views->resolve($this->listQuery($model, Yii::$app->request->get('list')));
+        $provider = $this->searchList($model, $model->listQuery);
+        $operation = Yii::$app->request->post('operation');
+        $ids = BatchEditor::ids(Yii::$app->request->post('selection'));
+        if ($operation === 'export') {
+            if (!$model->canExport() || !XlsxExporter::isAvailable()) {
+                throw new ForbiddenHttpException('Экспорт недоступен.');
+            }
+            BatchEditor::scope($provider->query, $ids);
+            $this->configureSort($provider, $model->listQuery);
+            return XlsxExporter::download($model, $provider);
+        }
+        $actions = BatchEditor::actions($model, $views->labels);
+        if (!is_string($operation) || !isset($actions[$operation])) {
+            throw new ForbiddenHttpException('Массовое действие недоступно.');
+        }
+        BatchEditor::scope($provider->query, $ids);
+        try {
+            $count = BatchEditor::apply($model, $provider->query, $ids, $actions[$operation], Yii::$app->request->post('value'));
+            Yii::$app->session->setFlash('success', "Изменено записей: $count из " . count($ids));
+        } catch (\DomainException $e) {
+            Yii::$app->session->setFlash('error', 'Изменения отменены. ' . $e->getMessage());
+        }
+        return $this->redirect($model->getUrls('index'), 303);
     }
 
     private function searchList(AdminModel $model, array $query): ActiveDataProvider
@@ -266,6 +332,17 @@ class AdminController extends BaseController
         if (isset($input['sort']) && is_string($input['sort'])) {
             $query['sort'] = $input['sort'];
         }
+        if (isset($input['preset']) && is_scalar($input['preset']) && ctype_digit((string)$input['preset'])) {
+            $query['preset'] = (int)$input['preset'];
+        }
+        if (is_array($input['_df_op'] ?? null)) {
+            $values = $formName === '' ? $query : ($query[$formName] ?? []);
+            foreach ($input['_df_op'] as $name => $operator) {
+                if (isset($values[$name]) && $values[$name] !== '' && in_array($operator, ['>=', '<='], true)) {
+                    $query['_df_op'][$name] = $operator;
+                }
+            }
+        }
         $page = filter_var($input['page'] ?? null, FILTER_VALIDATE_INT, [
             'options' => ['min_range' => 1, 'max_range' => intdiv(PHP_INT_MAX, max(ListPageSize::OPTIONS))],
         ]);
@@ -292,12 +369,9 @@ class AdminController extends BaseController
 
         if (\Yii::$app->request->isPost) {
             $modelData = $model->getModel();
-            if ($modelData->load(\Yii::$app->request->post()) && $modelData->save()) {
-                AuditService::log('create', $modelData);
-                if($model->afterSave()) {
-                    Yii::$app->session->setFlash('success', 'Запись успешно добавлена');
-                    return $this->redirect($model->getUrls('index'));
-                }
+            if (RecordWriter::save($model, Yii::$app->request->post())) {
+                Yii::$app->session->setFlash('success', 'Запись успешно добавлена');
+                return $this->redirect($model->getUrls('index'));
             }
 
             Yii::$app->session->setFlash('error', 'Ошибка при добавлении записи: ' . implode(', ', $modelData->getFirstErrors()));
@@ -321,22 +395,9 @@ class AdminController extends BaseController
 
         if (\Yii::$app->request->isPost) {
             $modelData = $model->getModel();
-            $oldAttributes = $modelData->getOldAttributes();
-            if ($modelData->load(\Yii::$app->request->post()) && $modelData->save()) {
-                $changed = [];
-                foreach ($modelData->getAttributes() as $attr => $newVal) {
-                    $oldVal = $oldAttributes[$attr] ?? null;
-                    if (!AuditService::sameValue($oldVal, $newVal)) {
-                        $changed[$attr] = $oldVal;
-                    }
-                }
-                if ($changed) {
-                    AuditService::log('update', $modelData, $changed);
-                }
-                if($model->afterSave()) {
-                    Yii::$app->session->setFlash('success', 'Запись успешно обновлена');
-                    return $this->redirect($model->getUrls('index'));
-                }
+            if (RecordWriter::save($model, Yii::$app->request->post())) {
+                Yii::$app->session->setFlash('success', 'Запись успешно обновлена');
+                return $this->redirect($model->getUrls('index'));
             }
 
             Yii::$app->session->setFlash('error', 'Ошибка при обновлении записи: ' . implode(', ', $modelData->getFirstErrors()));
@@ -374,9 +435,7 @@ class AdminController extends BaseController
             throw new ForbiddenHttpException('Удаление записей в этом разделе запрещено.');
         }
 
-        $arModel = $adminModel->getModel();
-        if ($adminModel->beforeDelete() && $arModel->delete()) {
-            AuditService::log('delete', $arModel);
+        if (RecordWriter::delete($adminModel)) {
             Yii::$app->session->setFlash('success', 'Запись успешно удалена');
         } else {
             Yii::$app->session->setFlash('error', 'Ошибка удаления');
@@ -396,24 +455,35 @@ class AdminController extends BaseController
             throw new ForbiddenHttpException('Удаление записей в этом разделе запрещено.');
         }
 
+        $selection = Yii::$app->request->post('selection');
+        if ($selection !== null) {
+            if (!$component->canList()) {
+                throw new ForbiddenHttpException('Просмотр списка запрещён.');
+            }
+            $ids = BatchEditor::ids($selection);
+            $component->listQuery = (new ListViews($component))->resolve($component->listQuery);
+            $provider = $this->searchList($component, $component->listQuery);
+            BatchEditor::scope($provider->query, $ids);
+        }
         if (empty($ids) || !is_array($ids)) {
             Yii::$app->session->setFlash('error', 'Элементы не выбраны');
             return $this->redirect($component->getUrls('index'));
         }
 
         $count = 0;
-        foreach ($ids as $id) {
+        foreach (BatchEditor::ids($ids) as $id) {
             $record = $modelName::findOne($id);
             if ($record) {
                 $adminModel = new AdminModel($record);
-                if ($adminModel->beforeDelete() && $adminModel->getModel()->delete()) {
-                    AuditService::log('delete', $record);
+                if (RecordWriter::delete($adminModel)) {
                     $count++;
                 }
             }
         }
 
-        Yii::$app->session->setFlash('success', "Удалено записей: $count");
+        $failed = count($ids) - $count;
+        Yii::$app->session->setFlash($failed ? 'warning' : 'success',
+            "Удалено записей: $count" . ($failed ? ". Не удалено: $failed" : ''));
         return $this->redirect($component->getUrls('index'));
     }
 

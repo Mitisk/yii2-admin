@@ -9,6 +9,7 @@ use yii\db\ActiveRecord;
  * @property int $id
  * @property int $user_id
  * @property string $component_alias
+ * @property int|null $preset_id
  * @property int $created_at
  * @property int $updated_at
  */

@@ -33,13 +33,6 @@ class FileStorage extends Component
     {
         $type = $this->getStorageType();
         
-        // Debug logging
-        try {
-            $logPath = Yii::getAlias('@webroot/storage_debug.log');
-            $msg = date('Y-m-d H:i:s') . " - Save requested. Type: '$type'. Filename: '$filename'.\n";
-            @file_put_contents($logPath, $msg, FILE_APPEND);
-        } catch (\Exception $e) {}
-        
         // Trim type to avoid whitespace issues
         $type = trim($type);
 
@@ -151,19 +144,20 @@ class FileStorage extends Component
          return false;
     }
 
-    protected function saveLocal($sourcePath, $filename)
+    public function localPath(string $filename): string
     {
         $uploadDir = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 'local_upload_dir', 'uploads/');
-        $uploadDir = Yii::getAlias($uploadDir);
+        return rtrim(Yii::getAlias($uploadDir), '/\\') . '/' . $filename;
+    }
+
+    protected function saveLocal($sourcePath, $filename)
+    {
+        $targetPath = $this->localPath($filename);
+        $uploadDir = dirname($targetPath);
         
         if (!is_dir($uploadDir)) {
             FileHelper::createDirectory($uploadDir);
         }
-
-        $targetPath = $uploadDir . '/' . $filename;
-        
-        // Ensure unique filename if needed (handled by FileUploader usually, but good to be safe)
-        // For now, we assume filename is already prepared by FileUploader
 
         if (rename($sourcePath, $targetPath)) {
             // Return path relative to webroot if possible, or relative to app

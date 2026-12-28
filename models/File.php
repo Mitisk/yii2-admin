@@ -22,6 +22,9 @@ use yii\helpers\FileHelper;
  */
 class File extends \yii\db\ActiveRecord
 {
+    /** При записи через RecordWriter хранилище очищается после фиксации БД. */
+    public bool $deferStorageDelete = false;
+
     /**
      * {@inheritdoc}
      */
@@ -205,6 +208,9 @@ class File extends \yii\db\ActiveRecord
      */
     public function beforeDelete() : bool
     {
+        if ($this->deferStorageDelete) {
+            return parent::beforeDelete();
+        }
         $storage = \Yii::createObject(
             \Mitisk\Yii2Admin\components\FileStorage::class
         );
