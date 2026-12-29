@@ -21,7 +21,82 @@ class FileStorage extends Component
      */
     public function getStorageType()
     {
-        return Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 'storage_type', self::TYPE_LOCAL);
+        return trim((string)Yii::$app->settings->get(File::class, 'storage_type')) ?: self::TYPE_LOCAL;
+    }
+
+    public function privateS3(): bool
+    {
+        return Yii::$app->settings->get(File::class, 's3_access', 'public') === 'private';
+    }
+
+    public function label(): string
+    {
+        return match ($this->getStorageType()) {
+            self::TYPE_FTP => 'FTP',
+            self::TYPE_S3 => $this->privateS3() ? 'S3 · Приватный' : 'S3 · Публичный',
+            default => 'Локальный диск',
+        };
+    }
+
+    /** Проверяем только сохранённую конфигурацию. Не возвращаем ответы провайдера и секреты. */
+    public function checkConnection(): array
+    {
+        $type = $this->getStorageType();
+        $error = static fn(string $message) => ['ok' => false, 'message' => $message];
+        try {
+            if ($type === self::TYPE_S3) {
+                if (!class_exists(S3Client::class)) {
+                    return $error('Для S3 установите пакет aws/aws-sdk-php.');
+                }
+                $bucket = Yii::$app->settings->get(File::class, 's3_bucket');
+                $client = $this->getS3Client();
+                if (!$bucket || !$client) {
+                    return $error('Укажите бакет и оба ключа S3.');
+                }
+                $client->headBucket(['Bucket' => $bucket, '@http' => ['timeout' => 8, 'connect_timeout' => 4]]);
+                return ['ok' => true, 'message' => 'Бакет S3 доступен. Права записи не проверялись.'];
+            }
+            if ($type === self::TYPE_FTP) {
+                if (!function_exists('ftp_connect')) {
+                    return $error('В PHP не подключено расширение FTP.');
+                }
+                $connection = $this->getFtpConnection();
+                if (!$connection) {
+                    return $error('Не удалось подключиться к FTP. Проверьте адрес и учётные данные.');
+                }
+                try {
+                    $dir = Yii::$app->settings->get(File::class, 'ftp_path') ?: '/';
+                    if (!@ftp_chdir($connection, $dir)) {
+                        return $error('Каталог FTP недоступен.');
+                    }
+                    return ['ok' => true, 'message' => 'Каталог FTP доступен. Права записи не проверялись.'];
+                } finally {
+                    ftp_close($connection);
+                }
+            }
+            $dir = $this->localPath('');
+            FileHelper::createDirectory($dir);
+            $path = $this->localPath('.check-' . Yii::$app->security->generateRandomString());
+            $handle = fopen($path, 'xb');
+            if (!$handle) {
+                return $error('Не удалось создать файл в каталоге загрузки.');
+            }
+            try {
+                if (fwrite($handle, 'test') !== 4) {
+                    return $error('Запись в каталог загрузки недоступна.');
+                }
+            } finally {
+                fclose($handle);
+                unlink($path);
+            }
+            return ['ok' => true, 'message' => 'Локальный диск доступен. Запись и удаление проверены.'];
+        } catch (\Throwable) {
+            return $error(match ($type) {
+                self::TYPE_S3 => 'Проверка S3 не прошла. Проверьте адрес, регион, ключи и доступ к бакету.',
+                self::TYPE_FTP => 'Проверьте параметры FTP и доступ к каталогу.',
+                default => 'Проверьте путь и права записи в каталог загрузки.',
+            });
+        }
     }
 
     /**
@@ -187,15 +262,17 @@ class FileStorage extends Component
         $host = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 'ftp_host');
         $user = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 'ftp_user');
         $pass = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 'ftp_pass');
-        $port = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 'ftp_port', 21);
+        $port = (int)Yii::$app->settings->get(File::class, 'ftp_port') ?: 21;
 
         if (!$host || !$user) return false;
 
-        $conn = ftp_connect($host, $port);
-        if ($conn && ftp_login($conn, $user, $pass)) {
+        $conn = @ftp_connect($host, $port, 10);
+        if ($conn && @ftp_login($conn, $user, $pass)) {
+            ftp_set_option($conn, FTP_TIMEOUT_SEC, 90);
             ftp_pasv($conn, true);
             return $conn;
         }
+        if ($conn) ftp_close($conn);
         return false;
     }
 
@@ -251,10 +328,10 @@ class FileStorage extends Component
     {
         $key = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 's3_key');
         $secret = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 's3_secret');
-        $region = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 's3_region', 'us-east-1');
+        $region = Yii::$app->settings->get(File::class, 's3_region') ?: 'us-east-1';
         $endpoint = Yii::$app->settings->get('Mitisk\Yii2Admin\models\File', 's3_endpoint');
         
-        if (!$key || !$secret) return null;
+        if (!$key || !$secret || !class_exists(S3Client::class)) return null;
 
         $config = [
             'version' => 'latest',
@@ -284,12 +361,15 @@ class FileStorage extends Component
         $key = ltrim($prefix . '/' . $filename, '/');
 
         try {
-            $result = $s3->putObject([
+            $params = [
                 'Bucket' => $bucket,
                 'Key'    => $key,
                 'SourceFile' => $sourcePath,
-                'ACL'    => 'public-read', // default to public read?
-            ]);
+            ];
+            if (!$this->privateS3()) {
+                $params['ACL'] = 'public-read';
+            }
+            $s3->putObject($params);
             
             return $key;
         } catch (\Exception $e) {
@@ -334,6 +414,17 @@ class FileStorage extends Component
         }
 
         return $s3->doesObjectExist($bucket, $key);
+    }
+
+    public function temporaryS3Url(string $path): ?string
+    {
+        $s3 = $this->getS3Client();
+        if (!$s3) return null;
+        $command = $s3->getCommand('GetObject', [
+            'Bucket' => Yii::$app->settings->get(File::class, 's3_bucket'),
+            'Key' => $path,
+        ]);
+        return (string)$s3->createPresignedRequest($command, '+15 minutes')->getUri();
     }
 
     protected function getUrlS3($path)

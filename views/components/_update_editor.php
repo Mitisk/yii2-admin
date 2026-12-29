@@ -627,7 +627,7 @@ $this->registerJs(
                 ['justifyLeft', 'justifyCenter', 'justifyRight', 'justifyFull'],
                 ['unorderedList', 'orderedList'],
                 ['strong', 'em', 'del'],
-                ['link'],
+                ['link', 'insertImage'],
                 ['formatting'],
                 ['horizontalRule'],
                 ['viewHTML'],

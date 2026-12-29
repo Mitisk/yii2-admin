@@ -29,9 +29,12 @@ final class FileChanges
                 ? Yii::createObject(FileStorage::class)->localPath(substr($path, strlen('/web/uploads/')))
                 : Yii::getAlias('@app') . $path;
         }
-        $this->removed[] = [$path, $file->storage_type];
         $file->deferStorageDelete = true;
-        return (bool)$file->delete();
+        if (!$file->delete()) {
+            return false;
+        }
+        $this->removed[] = [$path, $file->storage_type];
+        return true;
     }
 
     public function discard(): void

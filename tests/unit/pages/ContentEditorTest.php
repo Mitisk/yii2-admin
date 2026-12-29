@@ -17,8 +17,9 @@ final class ContentEditorTest extends TestCase
         self::assertStringContainsString('page.min.js', $pageForm);
         self::assertStringContainsString('Текстовые блоки', $pageForm);
 
-        $blockForm = $this->runAction('admin/content-block/create');
+        $blockForm = $this->runAction('admin/content-block/create', ['type' => 'html']);
         self::assertIsString($blockForm);
         self::assertStringContainsString('content-block.min.js', $blockForm);
+        self::assertStringContainsString('id="media-picker"', $blockForm);
     }
 }

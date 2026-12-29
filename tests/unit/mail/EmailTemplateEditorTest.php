@@ -113,6 +113,7 @@ final class EmailTemplateEditorTest extends TestCase
         $template = $this->template(TestMailEvent::OrderPaid->slug(), 'Заказ №{{ID}}', '<p>{{NAME}} {{EXTRA}}</p>');
 
         $html = (string) $this->runAction('admin/email-template/update', ['id' => $template->id]);
+        self::assertStringContainsString('id="media-picker"', $html);
 
         foreach (['ID', 'NAME', 'BUTTON', 'EXTRA'] as $name) {
             self::assertStringContainsString('data-et-var="' . $name . '"', $html);

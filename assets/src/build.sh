@@ -17,6 +17,8 @@ npx --yes esbuild src/admin/global-search.js --minify --target=es2017 --legal-co
 npx --yes esbuild src/admin/global-search.css --minify --outfile=css/global-search.min.css
 npx --yes esbuild src/admin/media-library.js --minify --target=es2017 --legal-comments=none --outfile=js/media-library.min.js
 npx --yes esbuild src/admin/media-library.css --minify --outfile=css/media-library.min.css
+npx --yes esbuild src/admin/media-picker.js --minify --target=es2017 --legal-comments=none --outfile=js/media-picker.min.js
+npx --yes esbuild src/admin/media-picker.css --minify --outfile=css/media-picker.min.css
 # Вход в админку: шаги логин → пароль → код (LoginAsset)
 npx --yes esbuild src/admin/login.js      --minify --target=es2017 --legal-comments=none --outfile=js/login.min.js
 npx --yes esbuild src/admin/login.css     --minify --outfile=css/login-steps.min.css

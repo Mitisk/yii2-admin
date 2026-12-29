@@ -7,6 +7,10 @@ namespace Mitisk\Yii2Admin\controllers;
 use Mitisk\Yii2Admin\components\BaseController;
 use Mitisk\Yii2Admin\components\FileStorage;
 use Mitisk\Yii2Admin\components\MediaLibrary;
+use Mitisk\Yii2Admin\components\MediaUsage;
+use Mitisk\Yii2Admin\core\components\FileChanges;
+use Mitisk\Yii2Admin\models\File;
+use Mitisk\Yii2Admin\components\UploadPolicy;
 use Yii;
 use yii\db\IntegrityException;
 use yii\filters\VerbFilter;
@@ -22,7 +26,7 @@ final class MediaController extends BaseController
     {
         return [
             'verbs' => ['class' => VerbFilter::class, 'actions' => [
-                'index' => ['GET'], 'browse' => ['GET'], '*' => ['POST'],
+                'index' => ['GET'], 'browse' => ['GET'], 'usage' => ['GET'], '*' => ['POST'],
             ]],
         ];
     }
@@ -36,7 +40,7 @@ final class MediaController extends BaseController
         if (!parent::beforeAction($action)) {
             return false;
         }
-        $read = in_array($action->id, ['index', 'browse'], true);
+        $read = in_array($action->id, ['index', 'browse', 'usage'], true);
         if (!($read ? MediaLibrary::canView() : MediaLibrary::canManage())) {
             throw new ForbiddenHttpException('Недостаточно прав для работы с медиабиблиотекой.');
         }
@@ -51,6 +55,37 @@ final class MediaController extends BaseController
     public function actionBrowse(): array
     {
         return (new MediaLibrary())->browse(Yii::$app->request->queryParams);
+    }
+
+    private function findFile(mixed $id): File
+    {
+        $id = filter_var($id, FILTER_VALIDATE_INT);
+        $file = $id ? (new MediaLibrary())->files()->andWhere(['id' => $id])->one() : null;
+        if (!$file) {
+            throw new NotFoundHttpException('Файл недоступен.');
+        }
+        return $file;
+    }
+
+    public function actionUsage($id): array
+    {
+        $items = MediaUsage::describe($this->findFile($id));
+        return ['items' => $items, 'canDelete' => !$items && MediaLibrary::canManage()];
+    }
+
+    public function actionDelete(): array
+    {
+        $changes = new FileChanges();
+        $db = File::getDb();
+        $id = $db->transaction(function () use ($changes) {
+            $file = $this->findFile(Yii::$app->request->post('id'));
+            if ($file->class_name || $file->item_id || $file->field_name || !$changes->remove($file)) {
+                throw new \yii\web\ConflictHttpException('Файл используется. Удалите привязки и повторите попытку.');
+            }
+            return $file->id;
+        });
+        $changes->finish($db);
+        return ['id' => $id];
     }
 
     public function actionFolder(): array
@@ -89,18 +124,16 @@ final class MediaController extends BaseController
     public function actionMove(): array
     {
         $library = new MediaLibrary();
-        $id = filter_var(Yii::$app->request->post('id'), FILTER_VALIDATE_INT);
-        $file = $id ? $library->files()->andWhere(['id' => $id])->one() : null;
-        if (!$file) {
-            throw new NotFoundHttpException('Файл недоступен.');
-        }
+        $file = $this->findFile(Yii::$app->request->post('id'));
         $folder = $library->folderId(Yii::$app->request->post('folder'));
         $file->updateAttributes(['media_folder_id' => $folder]);
-        return ['id' => $id];
+        return ['id' => $file->id];
     }
 
     public function actionUpload(): array
     {
+        // Очередь передаёт по одному файлу, чтобы сбой не прерывал остальные загрузки.
+        UploadPolicy::checkCount((int)filter_var(Yii::$app->request->post('batchSize', 1), FILTER_VALIDATE_INT));
         $upload = UploadedFile::getInstanceByName('file');
         if (!$upload) {
             throw new BadRequestHttpException('Выберите файл.');

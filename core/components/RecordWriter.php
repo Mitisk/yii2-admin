@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mitisk\Yii2Admin\core\components;
 
 use Mitisk\Yii2Admin\components\AuditService;
+use Mitisk\Yii2Admin\components\MediaUsage;
 use Mitisk\Yii2Admin\core\models\AdminModel;
 use Yii;
 
@@ -14,6 +15,22 @@ final class RecordWriter
     public static function save(AdminModel $model, array $post): bool
     {
         $record = $model->getModel();
+        // Идентификатор файла устанавливает FileField после проверки доступа к выбранному файлу.
+        $form = $record->formName();
+        foreach (json_decode($model->component->data ?? '[]', true) ?: [] as $input) {
+            if (($input['type'] ?? null) === 'file' && isset($input['name'])) {
+                if ($form === '') {
+                    unset($post[$input['name']]);
+                } else {
+                    if (isset($post['MediaSelection'][$input['name']])) {
+                        $post[$form] ??= [];
+                    }
+                    if (is_array($post[$form] ?? null)) {
+                        unset($post[$form][$input['name']]);
+                    }
+                }
+            }
+        }
         if (!$record->load($post)) {
             return false;
         }
@@ -57,6 +74,7 @@ final class RecordWriter
     {
         return self::write($model, static function () use ($model): bool {
             $record = $model->getModel();
+            MediaUsage::forget($record);
             if (!$model->beforeDelete() || !$record->delete()) {
                 return false;
             }

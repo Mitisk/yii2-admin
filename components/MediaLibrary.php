@@ -9,8 +9,6 @@ use Mitisk\Yii2Admin\models\File;
 use Yii;
 use yii\db\ActiveQuery;
 use yii\db\Query;
-use yii\helpers\FileHelper;
-use yii\validators\FileValidator;
 use yii\web\BadRequestHttpException;
 use yii\web\NotFoundHttpException;
 use yii\web\UploadedFile;
@@ -18,11 +16,7 @@ use yii\web\UploadedFile;
 final class MediaLibrary
 {
     public const FOLDERS = '{{%admin_media_folder}}';
-    public const FORMATS = [
-        'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png',
-        'webp' => 'image/webp', 'gif' => 'image/gif', 'pdf' => 'application/pdf',
-        'mp3' => 'audio/mpeg', 'mp4' => 'video/mp4', 'webm' => 'video/webm',
-    ];
+    public const FORMATS = UploadPolicy::FORMATS;
     private const PAGE_SIZE = 24;
 
     public static function canView(): bool
@@ -37,7 +31,7 @@ final class MediaLibrary
 
     public static function sizeLimit(): int
     {
-        return (new FileValidator(['maxSize' => 25 * 1024 * 1024]))->getSizeLimit();
+        return UploadPolicy::sizeLimit();
     }
 
     public function files(): ActiveQuery
@@ -45,7 +39,7 @@ final class MediaLibrary
         $query = File::find();
         // Вложения форм могут принадлежать закрытым разделам и полям.
         if (!Yii::$app->user->can('admin')) {
-            $query->andWhere(['class_name' => null, 'item_id' => null, 'field_name' => null]);
+            $query->andWhere(['class_name' => null, 'item_id' => null, 'field_name' => null, 'media_restricted' => false]);
         }
         return $query;
     }
@@ -70,6 +64,13 @@ final class MediaLibrary
             }
         }
         $query = $this->files();
+        $picker = $params['picker'] ?? '';
+        if (in_array($picker, ['editor', 'image'], true)) {
+            $query->andWhere(['s3_private' => false]);
+        }
+        if ($picker === 'image') {
+            $query->andWhere(['like', 'mime_type', 'image/%', false]);
+        }
         $counts = (clone $query)->select(['COUNT(*)', 'media_folder_id'])->groupBy('media_folder_id')
             ->indexBy('media_folder_id')->column();
         $folders = (new Query())->from(self::FOLDERS)->orderBy('name')->all();
@@ -117,7 +118,7 @@ final class MediaLibrary
         ];
     }
 
-    private function describe(File $file): array
+    public function describe(File $file): array
     {
         try {
             $url = $file->getUrl();
@@ -130,26 +131,22 @@ final class MediaLibrary
             'size' => (int)$file->file_size, 'mime' => $file->mime_type,
             'storage' => $file->storage_type, 'date' => $file->uploaded_at,
             'folder' => $file->media_folder_id, 'url' => $url,
+            'private' => (bool)$file->getAttribute('s3_private'),
+            'alt' => $file->alt_attribute,
         ];
     }
 
     public function upload(UploadedFile $upload, ?int $folder, FileStorage $storage): File
     {
-        if ($upload->hasError || !$upload->size || $upload->size > self::sizeLimit()) {
-            throw new BadRequestHttpException('Файл пуст, слишком велик или загружен не полностью.');
-        }
+        $mime = UploadPolicy::validate($upload);
         $extension = strtolower($upload->extension);
-        $mime = FileHelper::getMimeType($upload->tempName, null, false);
-        if (!isset(self::FORMATS[$extension]) || self::FORMATS[$extension] !== $mime
-            || (str_starts_with($mime, 'image/') && !@getimagesize($upload->tempName))) {
-            throw new BadRequestHttpException('Формат не поддерживается или не соответствует расширению.');
-        }
         $type = trim((string)$storage->getStorageType()) ?: FileStorage::TYPE_LOCAL;
         $key = ($type === FileStorage::TYPE_S3 ? 'media/' : '') . Yii::$app->security->generateRandomString(32) . '.' . $extension;
         $file = new File([
             'filename' => basename(str_replace('\\', '/', $upload->name)),
             'file_size' => $upload->size, 'mime_type' => $mime, 'path' => $key,
             'storage_type' => $type, 'media_folder_id' => $folder,
+            's3_private' => $type === FileStorage::TYPE_S3 && $storage->privateS3(),
         ]);
         if (!$file->validate()) {
             throw new BadRequestHttpException('Проверьте имя файла.');

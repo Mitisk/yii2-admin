@@ -523,7 +523,7 @@ class AdminModel extends BaseObject
         $tableName = $filterModel->tableName();
 
         $subQuery = (new \yii\db\Query())
-            ->select('1')
+            ->select('item_id')
             ->from($fileTable)
             ->where([
                 'class_name' => $modelClass,
@@ -532,11 +532,11 @@ class AdminModel extends BaseObject
             ->andWhere($fileTable . '.item_id = ' . $tableName . '.id')
             ->limit(1);
 
-        if ($value === '1') {
-            $query->andWhere(['exists', $subQuery]);
-        } else {
-            $query->andWhere(['not exists', $subQuery]);
-        }
+        $links = (new \yii\db\Query())->select('mu.item_id')->from(['mu' => \Mitisk\Yii2Admin\components\MediaUsage::TABLE])
+            ->where(['mu.class_name' => $modelClass, 'mu.field_name' => $attribute])
+            ->andWhere('mu.item_id = ' . $tableName . '.id');
+        $exists = ['or', ['exists', $subQuery], ['exists', $links]];
+        $query->andWhere($value === '1' ? $exists : ['not', $exists]);
     }
 
     /**

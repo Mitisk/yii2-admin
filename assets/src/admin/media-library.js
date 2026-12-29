@@ -3,6 +3,7 @@
     if (!root) return;
     const $ = selector => root.querySelector(selector);
     const urls = JSON.parse(root.dataset.urls);
+    const chooser = root.closest('#media-picker');
     const file = $('#ml-file'), search = $('#ml-search'), type = $('#ml-type');
     const from = $('#ml-from'), to = $('#ml-to'), items = $('#ml-items'), empty = $('#ml-empty');
     const detail = $('#ml-detail'), folderDialog = $('#ml-folder-dialog');
@@ -40,7 +41,7 @@
         const url = new URL(urls[action], location.href);
         const headers = {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'};
         const options = {headers};
-        if (action === 'browse') {
+        if (action === 'browse' || action === 'usage') {
             for (const [key, value] of Object.entries(params)) if (value !== '') url.searchParams.set(key, value);
         } else {
             headers['X-CSRF-Token'] = yii.getCsrfToken();
@@ -92,7 +93,13 @@
         button.append(preview(item), node('span', 'ml-item-name', item.name),
             node('span', 'ml-ext', ext.toUpperCase()), node('span', 'ml-size', size(item.size)),
             node('span', 'ml-date', date(item.date)));
-        button.addEventListener('click', () => showFile(item));
+        if (chooser) {
+            button.dataset.id = item.id;
+            button.disabled = chooser.dataset.mode !== 'field' && !publicUrl(item.url);
+            button.addEventListener('click', () => chooser.dispatchEvent(new CustomEvent('pick', {detail: item})));
+        } else {
+            button.addEventListener('click', () => showFile(item));
+        }
         return button;
     }
     function renderFolders(data) {
@@ -125,6 +132,7 @@
         renderFolders(data);
         $('#ml-count').textContent = data.total;
         items.replaceChildren(...data.items.map(tile));
+        chooser?.dispatchEvent(new Event('rendered'));
         $('#ml-pager').hidden = data.pages < 2;
         $('#ml-pager span').textContent = page + ' из ' + data.pages;
         $('#ml-prev').disabled = page === 1;
@@ -149,7 +157,7 @@
         items.setAttribute('aria-busy', 'true');
         try {
             if (from.value && to.value && from.value > to.value) throw new Error('Начало периода должно быть раньше окончания.');
-            const data = await request('browse', {folder, q: search.value.trim(), type: type.value, from: from.value, to: to.value, page: target});
+            const data = await request('browse', {folder, q: search.value.trim(), type: type.value, from: from.value, to: to.value, page: target, picker: chooser?.dataset.mode || ''});
             if (id === version) render(data);
         } catch (error) {
             if (id === version) {
@@ -198,8 +206,43 @@
 
     const move = file ? picker($('#ml-move')) : null;
     const info = $('#ml-detail [role=status]');
+    const usage = $('#ml-usage'), deleteButton = $('#ml-delete');
+    async function showUsage(item) {
+        if (deleteButton) deleteButton.hidden = true;
+        usage.textContent = 'Проверяем использование…';
+        try {
+            const data = await request('usage', {id: item.id});
+            if (current !== item) return;
+            usage.replaceChildren(node('strong', '', 'Где используется'));
+            if (!data.items.length) usage.append(node('span', '', 'Привязок не найдено'));
+            for (const ref of data.items) {
+                const link = node(ref.url ? 'a' : 'span', '', ref.name);
+                if (ref.url) link.href = ref.url;
+                usage.append(link);
+            }
+            if (deleteButton) deleteButton.hidden = !data.canDelete;
+        } catch (error) {
+            if (current === item) usage.textContent = error.message;
+        }
+    }
+    if (deleteButton) deleteButton.onclick = async () => {
+        const item = current;
+        if (!confirm('Удалить «' + item.name + '» из хранилища? Внешние ссылки перестанут работать.')) return;
+        deleteButton.disabled = true;
+        try {
+            await request('delete', {id: item.id});
+            if (current === item) detail.close();
+            await load(page);
+        } catch (error) {
+            if (current === item) {
+                info.textContent = error.message;
+                showUsage(item);
+            }
+        } finally { deleteButton.disabled = false; }
+    };
     function showFile(item) {
         current = item;
+        showUsage(item);
         info.textContent = '';
         $('#ml-preview').replaceChildren(preview(item, true));
         $('#ml-filename').textContent = item.name;
@@ -218,6 +261,8 @@
             move.setValue(String(item.folder || 0), true);
         }
         const url = publicUrl(item.url);
+        $('#ml-copy').lastChild.textContent = item.private ? 'Временная ссылка' : 'Скопировать ссылку';
+        if (item.private) info.textContent = 'Приватный S3. Ссылка действует до 15 минут с момента загрузки списка.';
         $('#ml-open').hidden = $('#ml-copy').hidden = !url;
         if (url) $('#ml-open').href = url;
         else info.textContent = 'Для файла нет публичной ссылки.';
@@ -245,6 +290,15 @@
             else info.prepend('Скопируйте выделенную ссылку');
         }
     };
+    if (chooser) {
+        chooser.addEventListener('browse', () => {
+            folder = '';
+            type.closest('label').hidden = chooser.dataset.mode === 'image';
+            items.replaceChildren();
+            reset();
+        });
+        return;
+    }
     load();
     if (!file) return;
     move.on('change', async value => {
@@ -303,6 +357,11 @@
     const progress = $('#ml-progress'), uploadButton = $('#ml-upload');
     async function upload(files) {
         if (!files.length || uploading) return;
+        if (files.length > Number(root.dataset.maxCount)) {
+            message('За один раз можно загрузить до ' + root.dataset.maxCount + ' файлов. Выберите меньше файлов.');
+            return;
+        }
+        message('');
         const target = folder;
         const errors = [];
         uploading = uploadButton.disabled = file.disabled = true;
@@ -314,7 +373,7 @@
             status.textContent = 'Загрузка ' + (index + 1) + ' из ' + files.length + ' · ' + entry.name;
             try {
                 if (entry.size > Number(root.dataset.limit)) throw new Error('Файл слишком большой.');
-                await request('upload', {file: entry, folder: target});
+                await request('upload', {file: entry, folder: target, batchSize: files.length});
             } catch (error) {
                 errors.push(node('div', 'ml-error', entry.name + ' · ' + error.message));
             }

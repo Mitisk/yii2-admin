@@ -184,7 +184,7 @@
         });
         document.addEventListener('keydown', event => {
             if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.code !== 'KeyS') return;
-            if (document.querySelector('.modal.show') || !form.getClientRects().length) return;
+            if (document.querySelector('.modal.show, dialog[open]') || !form.getClientRects().length) return;
             event.preventDefault();
             if (!event.repeat && !saving) shortcut.click();
         }, true);

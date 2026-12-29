@@ -17,6 +17,8 @@ declare(strict_types=1);
 namespace Mitisk\Yii2Admin\controllers;
 
 use Mitisk\Yii2Admin\components\BaseController;
+use Mitisk\Yii2Admin\components\FileStorage;
+use Mitisk\Yii2Admin\components\UploadPolicy;
 use Mitisk\Yii2Admin\components\SelfUpdateService;
 use Mitisk\Yii2Admin\models\AdminModel;
 use Mitisk\Yii2Admin\models\EmailTemplate;
@@ -82,6 +84,7 @@ class SettingsController extends BaseController
     public function behaviors(): array
     {
         return [
+            'verbs' => ['class' => \yii\filters\VerbFilter::class, 'actions' => ['check-storage' => ['POST']]],
             'access' => [
                 'class' => AccessControl::class,
                 'rules' => [
@@ -92,6 +95,13 @@ class SettingsController extends BaseController
                 ],
             ],
         ];
+    }
+
+    public function actionCheckStorage(): array
+    {
+        Yii::$app->response->format = \yii\web\Response::FORMAT_JSON;
+        Yii::$app->response->headers->set('Cache-Control', 'no-store');
+        return Yii::createObject(FileStorage::class)->checkConnection();
     }
 
     /**
@@ -148,6 +158,7 @@ class SettingsController extends BaseController
             $fu = Yii::$app->request->post('FileUploader', []);
             $tx = Yii::$app->db->beginTransaction();
             try {
+                $postData = UploadPolicy::prepare($settings, $postData);
                 foreach ($settings as $setting) {
                     // Файловые поля
                     if ((string)$setting->type === 'file') {
@@ -263,6 +274,7 @@ class SettingsController extends BaseController
                 }
 
                 $tx->commit();
+                Settings::clearCache();
                 Yii::$app->session->setFlash('success', 'Настройки успешно сохранены!');
                 return $this->refresh();
             } catch (\Throwable $e) {

@@ -294,6 +294,12 @@ class FieldsHelper extends BaseObject
 
     public static function getFiles($model, $field)
     {
+        return array_merge(self::ownedFiles($model, $field),
+            \Mitisk\Yii2Admin\components\MediaUsage::forField($model, $field));
+    }
+
+    public static function ownedFiles($model, $field): array
+    {
         return File::find()->where([
             'class_name' => get_class($model),
             'item_id' => $model->id,

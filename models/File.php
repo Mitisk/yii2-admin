@@ -21,11 +21,15 @@ use yii\helpers\FileHelper;
  * @property string $storage_type
  * @property int|null $media_folder_id
  * @property int $file_size
+ * @property bool $s3_private
+ * @property bool $media_restricted
  */
 class File extends \yii\db\ActiveRecord
 {
     /** При записи через RecordWriter хранилище очищается после фиксации БД. */
     public bool $deferStorageDelete = false;
+    /** Идентификатор записи при пакетном чтении собственных и общих файлов. */
+    public $usageItemId;
 
     /**
      * {@inheritdoc}
@@ -80,6 +84,13 @@ class File extends \yii\db\ActiveRecord
      */
     public function getUrl()
     {
+        if ($this->storage_type === 's3' && $this->getAttribute('s3_private')) {
+            if (!Yii::$app->has('adminUser') || Yii::$app->get('user', false) !== Yii::$app->get('adminUser')
+                || Yii::$app->user->isGuest) {
+                return null;
+            }
+            return Yii::createObject(\Mitisk\Yii2Admin\components\FileStorage::class)->temporaryS3Url($this->path);
+        }
         $filePath = $this->getComponentFilePath();
         if ($filePath !== null) {
             $path = $this->path;
@@ -210,6 +221,10 @@ class File extends \yii\db\ActiveRecord
      */
     public function beforeDelete() : bool
     {
+        if (\Mitisk\Yii2Admin\components\MediaUsage::inUse($this)) {
+            $this->addError('id', 'Файл используется в других записях.');
+            return false;
+        }
         if ($this->deferStorageDelete) {
             return parent::beforeDelete();
         }

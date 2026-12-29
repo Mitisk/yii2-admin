@@ -23,6 +23,7 @@ $this->registerCsrfMetaTags();
 <?php $this->beginBody() ?>
 <?= Alert::widget() ?>
 <?= $content ?>
+<?= $this->renderFile(__DIR__ . '/_media-picker.php') ?>
 <?php $this->endBody() ?>
 </body>
 </html>

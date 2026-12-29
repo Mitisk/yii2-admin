@@ -184,6 +184,7 @@ $this->registerJs("
     <!-- /#wrapper -->
 
     <?= $this->renderFile(__DIR__ . '/_global-search.php') ?>
+    <?= $this->renderFile(__DIR__ . '/_media-picker.php') ?>
     <?php $this->endBody() ?>
     </body>
     </html>

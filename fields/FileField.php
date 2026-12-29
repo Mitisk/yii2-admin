@@ -1,6 +1,9 @@
 <?php
 namespace Mitisk\Yii2Admin\fields;
 
+use Mitisk\Yii2Admin\components\UploadPolicy;
+use Mitisk\Yii2Admin\components\MediaUsage;
+use Mitisk\Yii2Admin\components\MediaLibrary;
 use Mitisk\Yii2Admin\models\File;
 use yii\helpers\ArrayHelper;
 use yii\helpers\Html;
@@ -21,13 +24,22 @@ class FileField extends Field
         if (!$models) {
             return;
         }
-        $files = File::find()->where([
+        $filter = [
             'class_name' => get_class(reset($models)),
             'item_id' => array_column($models, 'id'),
             'field_name' => $this->name,
-        ])->all();
+        ];
+        $linked = (new \yii\db\Query())->from(['mu' => MediaUsage::TABLE])->where($filter);
+        $links = (new \yii\db\Query())->from(['ref' => $linked])
+            ->innerJoin(['f' => File::tableName()], 'f.id = ref.file_id')
+            ->select(['f.*', 'usageItemId' => 'ref.item_id', 'usagePosition' => 'ref.position']);
+        $all = (new \yii\db\Query())->from(['f' => File::tableName()])
+            ->select(['f.*', 'usageItemId' => 'f.item_id', 'usagePosition' => new \yii\db\Expression('-1')])
+            ->where($filter)->union($links, true);
+        // Сортировка внутри UNION не гарантирует порядок изображений у каждой записи.
+        $files = File::find()->from(['attachments' => $all])->orderBy(['usagePosition' => SORT_ASC, 'id' => SORT_ASC])->all();
         foreach ($files as $file) {
-            $this->filesByRecord[$file->item_id][] = $file;
+            $this->filesByRecord[$file->usageItemId][] = $file;
         }
     }
 
@@ -202,7 +214,7 @@ class FileField extends Field
     public function renderField(): string
     {
         /** @var File[] $files */
-        $files = FieldsHelper::getFiles(
+        $files = FieldsHelper::ownedFiles(
             $this->model->getModel(),
             $this->name
         );
@@ -247,12 +259,16 @@ class FileField extends Field
         }
 
         $preloadedFiles = json_encode($preloadedFiles);
+        $linked = MediaUsage::forField($this->model->getModel(), $this->name);
+        $canPick = !filter_var($this->readonly, FILTER_VALIDATE_BOOLEAN) && MediaLibrary::canView();
 
         return $this->render('file', [
             'field' => $this,
             'model' => $this->model,
             'fieldId' => $this->fieldId,
             'files' => $preloadedFiles,
+            'linked' => array_map([new MediaLibrary(), 'describe'], $linked),
+            'canPick' => $canPick,
         ]);
     }
 
@@ -371,12 +387,26 @@ class FileField extends Field
      */
     public function save() : bool
     {
-        $files = UploadedFile::getInstances($this->model->getModel(), $this->name);
-        foreach ($files as $upload) {
-            if ($upload->hasError) {
-                $this->model->getModel()->addError($this->name, 'Файл не загружен. Повторите загрузку.');
-                return false;
+        $record = $this->model->getModel();
+        $files = UploadedFile::getInstances($record, $this->name);
+        $input = \Yii::$app->request->post('MediaSelection', [])[$this->name] ?? null;
+        $multiple = filter_var($this->multiple, FILTER_VALIDATE_BOOLEAN);
+        try {
+            $previous = $input !== null || (!$multiple && $files) ? MediaUsage::ids($record, $this->name) : [];
+            $selected = $input !== null ? MediaUsage::selection($record, $this->name, $input, $multiple, $previous) : null;
+            if ($files) {
+                UploadPolicy::checkCount(count($files));
+                if (!$multiple && count($files) + count($selected ?? []) > 1) {
+                    throw new \yii\web\BadRequestHttpException('В этом поле можно выбрать только один файл.');
+                }
+                if (!$multiple) $selected = [];
             }
+            foreach ($files as $upload) {
+                $upload->type = UploadPolicy::validate($upload);
+            }
+        } catch (\yii\web\BadRequestHttpException $e) {
+            $this->model->getModel()->addError($this->name, $e->getMessage());
+            return false;
         }
 
         $FileUploaderList = \Yii::$app->request->post('FileUploader');
@@ -387,8 +417,11 @@ class FileField extends Field
             ArrayHelper::map(ArrayHelper::getValue($FileUploaderList, $this->name), 'id', 'alt') :
             [];
 
-        $record = $this->model->getModel();
-        foreach (FieldsHelper::getFiles($record, $this->name) as $existing) {
+        $owned = FieldsHelper::ownedFiles($record, $this->name);
+        if (!$multiple && ($selected || $files)) {
+            $allFiles = [];
+        }
+        foreach ($owned as $existing) {
             if (!array_key_exists($existing->id, $allFiles)) {
                 if (!$this->removeFile($existing)) {
                     $record->addError($this->name, 'Не удалось удалить файл.');
@@ -399,6 +432,20 @@ class FileField extends Field
                 if (!$existing->save(true, ['alt_attribute'])) {
                     $record->addError($this->name, 'Не удалось сохранить описание файла.');
                     return false;
+                }
+            }
+        }
+
+        if ($selected !== null) {
+            if ($selected !== $previous) {
+                MediaUsage::replace($record, $this->name, $selected);
+            }
+            if (!$files && $record->hasAttribute($this->name) && ($selected || $previous || $owned)) {
+                $remaining = array_values(array_filter($owned, static fn($f) => array_key_exists($f->id, $allFiles)));
+                $id = $selected ? end($selected) : (end($remaining)->id ?? null);
+                if ((string)$record->getAttribute($this->name) !== (string)$id) {
+                    $record->setAttribute($this->name, $id);
+                    if (!$record->save(false, [$this->name])) return false;
                 }
             }
         }
@@ -461,6 +508,7 @@ class FileField extends Field
                     $fileModel->file_size = $file->size;
                     $fileModel->mime_type = $file->type;
                     $fileModel->storage_type = $storageType;
+                    $fileModel->s3_private = $storageType === 's3' && $storage->privateS3();
                     $fileModel->alt_attribute = ArrayHelper::getValue(
                         $tempFiles,
                         $i . '.alt'
@@ -562,7 +610,7 @@ class FileField extends Field
      */
     public function delete() : bool
     {
-        if($files = FieldsHelper::getFiles($this->model->getModel(), $this->name)) {
+        if($files = FieldsHelper::ownedFiles($this->model->getModel(), $this->name)) {
             $i = 0;
 
             /** @var File[] $files */
@@ -584,6 +632,13 @@ class FileField extends Field
 
     private function removeFile(File $file): bool
     {
+        if (MediaUsage::inUse($file)) {
+            // Сохраняем путь и область доступа исходного вложения после отвязки владельца.
+            return (bool)$file->updateAttributes([
+                'path' => $file->getResolvedPath(), 'class_name' => null, 'field_name' => null,
+                'item_id' => null, 'media_restricted' => true,
+            ]);
+        }
         return $this->model->fileChanges?->remove($file) ?? (bool)$file->delete();
     }
 }
