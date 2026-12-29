@@ -41,6 +41,7 @@ final class ReservedAlias
         'settings',
         'role',
         'menu',
+        'media',
         'components',
         'ajax',
         'ajax-widget',

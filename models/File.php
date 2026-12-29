@@ -19,6 +19,8 @@ use yii\helpers\FileHelper;
  * @property string $mime_type
  * @property string $path
  * @property string $storage_type
+ * @property int|null $media_folder_id
+ * @property int $file_size
  */
 class File extends \yii\db\ActiveRecord
 {

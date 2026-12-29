@@ -78,6 +78,19 @@ use Mitisk\Yii2Admin\Module;
             <?= $this->renderFile($content->getViewPath() . '/menu.php') ?>
         <?php endif; ?>
 
+        <?php if (\Mitisk\Yii2Admin\components\MediaLibrary::canView()): ?>
+            <div class="center-item">
+                <ul class="menu-list">
+                    <li class="menu-item<?= Yii::$app->controller?->uniqueId === 'admin/media' ? ' active' : '' ?>">
+                        <a href="<?= \yii\helpers\Html::encode(\yii\helpers\Url::to(['/admin/media/index'])) ?>">
+                            <div class="icon"><i class="icon-image"></i></div>
+                            <div class="text">Медиабиблиотека</div>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        <?php endif; ?>
+
         <?php if (Yii::$app->user->can('admin')): ?>
             <div class="center-item">
                 <div class="center-heading">Настройки</div>
