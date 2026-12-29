@@ -164,12 +164,19 @@ final class MediaController extends BaseController
     {
         $file = $this->findFile($id, (bool)$trash);
         Yii::$app->session->close();
+        if (!MediaThumbnail::enabledFor($file)) throw new NotFoundHttpException('Миниатюра недоступна.');
         $bytes = MediaThumbnail::get($file, Yii::createObject(FileStorage::class));
-        if (!$bytes) throw new NotFoundHttpException('Миниатюра недоступна.');
-
-        $response = Yii::$app->response->sendContentAsFile($bytes, 'preview.webp', [
-            'mimeType' => 'image/webp', 'inline' => true,
-        ]);
+        $response = Yii::$app->response;
+        if ($bytes) {
+            $response->sendContentAsFile($bytes, 'preview.webp', [
+                'mimeType' => 'image/webp', 'inline' => true,
+            ]);
+        } else {
+            // Сбой генерации у доступного файла не должен давать серию 404 в листинге.
+            $response->format = Response::FORMAT_RAW;
+            $response->setStatusCode(204);
+            $response->content = '';
+        }
         $response->headers->set('Cache-Control', 'private, no-store');
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         return $response;

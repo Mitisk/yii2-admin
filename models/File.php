@@ -82,7 +82,7 @@ class File extends \yii\db\ActiveRecord
 
     /**
      * Возвращает публичный URL файла.
-     * Если у компонента задан file_path, используется он как базовый путь.
+     * Серверный путь компонента применяется только к локальным файлам.
      *
      * @return string|null
      */
@@ -95,23 +95,10 @@ class File extends \yii\db\ActiveRecord
             }
             return Yii::createObject(\Mitisk\Yii2Admin\components\FileStorage::class)->temporaryS3Url($this->path);
         }
-        $filePath = $this->getComponentFilePath();
-        if ($filePath !== null) {
-            $path = $this->path;
-            // Если path уже содержит file_path — не дублируем
-            if (!str_starts_with('/' . ltrim($path, '/'), $filePath)) {
-                $path = rtrim($filePath, '/') . '/' . ltrim($path, '/');
-            }
-            $storage = \Yii::createObject(
-                \Mitisk\Yii2Admin\components\FileStorage::class
-            );
-            return $storage->getUrl($path, 'local');
-        }
-
         $storage = \Yii::createObject(
             \Mitisk\Yii2Admin\components\FileStorage::class
         );
-        return $storage->getUrl($this->path, $this->storage_type);
+        return $storage->getUrl($this->getResolvedPath(), $this->storage_type);
     }
 
     /**
@@ -157,6 +144,10 @@ class File extends \yii\db\ActiveRecord
      */
     public function getResolvedPath(): string
     {
+        // Ключ объекта уже содержит каталог модели и префикс на момент загрузки.
+        if (in_array($this->storage_type, ['s3', 'ftp'], true)) {
+            return $this->path;
+        }
         $filePath = $this->getComponentFilePath();
         if ($filePath !== null) {
             $path = $this->path;

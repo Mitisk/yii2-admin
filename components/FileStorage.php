@@ -288,7 +288,16 @@ class FileStorage extends Component
         } catch (\Throwable $e) {
             if (is_resource($stream)) fclose($stream);
             if ($e instanceof \yii\web\BadRequestHttpException) throw $e;
-            Yii::warning(['file' => $file->id, 'error' => $e::class], __METHOD__);
+            $details = ['file' => $file->id, 'storage' => $file->storage_type, 'error' => $e::class];
+            if ($e instanceof \Aws\Exception\AwsException) {
+                // Текст ошибки SDK может содержать URL с подписью и заголовки запроса.
+                $details['http'] = $e->getStatusCode();
+                $code = (string)$e->getAwsErrorCode();
+                if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $code)) {
+                    $details['aws_code'] = $code;
+                }
+            }
+            Yii::warning($details, __METHOD__);
             throw new \yii\web\BadRequestHttpException('Не удалось прочитать файл. Проверьте доступ к хранилищу.');
         }
     }

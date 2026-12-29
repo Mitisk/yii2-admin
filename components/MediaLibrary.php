@@ -211,9 +211,18 @@ final class MediaLibrary
             'alt' => $file->alt_attribute,
             'original' => $file->media_original_id ? (string)$file->media_original_id : null,
             'previewVersion' => $version,
-            'thumbnail' => MediaThumbnail::enabledFor($file) && self::canView()
+            'thumbnail' => MediaThumbnail::enabledFor($file) && self::canRequestThumbnail($file)
                 ? Url::to(['/admin/media/thumbnail', 'id' => $file->id, 'v' => $version, 'trash' => $trashed ? 1 : null]) : null,
         ];
+    }
+
+    /** Формы могут показывать привязанный файл, который недоступен через files(). */
+    private static function canRequestThumbnail(File $file): bool
+    {
+        if (Yii::$app->user->can('admin')) return true;
+        return $file->class_name === null && $file->item_id === null && $file->field_name === null
+            && !$file->media_restricted && self::canView()
+            && ($file->media_trashed_at === null || self::canManage());
     }
 
     public static function checkImage(string $path, string $mime): void

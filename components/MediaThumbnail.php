@@ -15,6 +15,7 @@ final class MediaThumbnail
     public const LIMITS = ['thumbnail_size' => [160, 1024], 'thumbnail_quality' => [40, 100]];
     private const DIRECTORY = '@runtime/admin-media-thumbnails';
     private const TTL = 7 * 86400;
+    private const RETRY_AFTER = 60;
 
     public static function supported(): bool
     {
@@ -71,9 +72,13 @@ final class MediaThumbnail
 
     public static function remember(File $file, ?string $bytes): void
     {
-        if (!$bytes) return;
+        if ($bytes) self::store($file, $bytes);
+    }
+
+    private static function store(File $file, ?string $bytes): void
+    {
         try {
-            self::cache()->set((string)$file->id, [self::stamp($file), $bytes], self::TTL);
+            self::cache()->set((string)$file->id, [self::stamp($file), $bytes], $bytes ? self::TTL : self::RETRY_AFTER);
         } catch (\Throwable $e) {
             Yii::warning(['file' => $file->id, 'error' => $e::class], __METHOD__);
         }
@@ -102,12 +107,13 @@ final class MediaThumbnail
             } finally {
                 fclose($stream);
             }
-            self::remember($file, $bytes);
-            return $bytes;
         } catch (\Throwable $e) {
-            Yii::warning(['file' => $file->id, 'error' => $e::class], __METHOD__);
-            return null;
+            Yii::warning(['file' => $file->id, 'storage' => $file->storage_type, 'error' => $e::class], __METHOD__);
+            $bytes = null;
         }
+        // При повторном открытии списка сразу после сбоя не скачиваем объект заново.
+        self::store($file, $bytes);
+        return $bytes;
     }
 
     private static function render(string $path, string $mime): ?string

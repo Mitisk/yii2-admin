@@ -85,7 +85,8 @@
             fresh.searchParams.set('v', item.previewVersion);
             url = fresh.href;
         }
-        if (!large && item.thumbnail) url = publicUrl(item.thumbnail);
+        const original = url;
+        if (!large && item.thumbnail) url = publicUrl(item.thumbnail) || original;
         const kind = item.mime.split('/')[0];
         const box = node('span', 'ml-thumb');
         box.dataset.kind = kind;
@@ -96,7 +97,11 @@
             img.loading = large ? 'eager' : 'lazy';
             img.decoding = 'async';
             img.referrerPolicy = 'no-referrer';
-            img.onerror = fallback;
+            img.onerror = () => {
+                if (!original || url === original) return fallback();
+                img.onerror = fallback;
+                img.src = original;
+            };
             if (observer && !large) {
                 img.dataset.src = url;
                 observer.observe(img);

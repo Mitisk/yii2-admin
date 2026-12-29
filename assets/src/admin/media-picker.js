@@ -83,7 +83,11 @@
                 if (url && image(item)) {
                     const thumb = new Image();
                     thumb.loading = 'lazy';
-                    thumb.onerror = () => thumb.remove();
+                    const remove = () => thumb.remove();
+                    thumb.onerror = item.thumbnail ? () => {
+                        thumb.onerror = remove;
+                        thumb.src = url.href;
+                    } : remove;
                     thumb.src = item.thumbnail || url.href;
                     thumb.alt = '';
                     row.append(thumb);

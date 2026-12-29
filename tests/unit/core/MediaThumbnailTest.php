@@ -75,6 +75,49 @@ final class MediaThumbnailTest extends TestCase
         $this->runAction('admin/media/thumbnail', ['id' => $file->id]);
     }
 
+    public function testAttachedS3FileKeepsItsKeyAfterComponentSwitchesToLocalStorage(): void
+    {
+        Yii::$app->settings->set(File::class, 'thumbnail_mode', 'lazy');
+        $component = $this->registerNoteComponent();
+        $component->updateAttributes(['model_class' => 'app\models\OldPhoto', 'file_path' => '/web/photos/']);
+        $file = $this->upload();
+        $file->updateAttributes([
+            'class_name' => $component->model_class, 'item_id' => 12, 'field_name' => 'cover',
+            'path' => 'gallery/oldphoto/cover.png', 's3_private' => false, 'media_hash' => null,
+        ]);
+        Yii::$container->setSingleton(FileStorage::class, $this->storage);
+        try {
+            $this->assertPreview(384, 192);
+            self::assertSame($file->path, $this->storage->key);
+            self::assertSame('https://storage.example/gallery/oldphoto/cover.png', $file->getUrl());
+            $local = new File(['class_name' => $component->model_class, 'storage_type' => 'local', 'path' => 'cover.png']);
+            self::assertSame('/web/photos/cover.png', $local->getResolvedPath());
+        } finally {
+            Yii::$container->clear(FileStorage::class);
+        }
+    }
+
+    public function testFailedPreviewForVisibleFileIsNotANotFoundResponse(): void
+    {
+        Yii::$app->settings->set(File::class, 'thumbnail_mode', 'lazy');
+        $file = $this->upload();
+        $this->storage->unavailable = true;
+        Yii::$container->setSingleton(FileStorage::class, $this->storage);
+        try {
+            $response = $this->runAction('admin/media/thumbnail', ['id' => $file->id]);
+            self::assertSame(204, $response->statusCode);
+            self::assertSame('private, no-store', $response->headers->get('Cache-Control'));
+            self::assertEmpty($response->content);
+            self::assertNull(MediaThumbnail::get($file, $this->storage));
+            self::assertSame(1, $this->storage->reads);
+            MediaThumbnail::forget($file);
+            $this->storage->unavailable = false;
+            $this->assertPreview(384, 192);
+        } finally {
+            Yii::$container->clear(FileStorage::class);
+        }
+    }
+
     public function testLazyReadsStoredKeyAndReusesCacheUntilSettingsOrContentChange(): void
     {
         Yii::$app->settings->set(File::class, 'thumbnail_mode', 'lazy');
@@ -123,6 +166,7 @@ final class MediaThumbnailTest extends TestCase
         $file->updateAttributes(['media_restricted' => true]);
         $this->assertPreview(384, 192);
         $this->loginAs($this->createUser('thumbreader', ['viewMedia'])->id);
+        self::assertNull((new MediaLibrary())->describe($file)['thumbnail']);
         $this->expectException(NotFoundHttpException::class);
         $this->runAction('admin/media/thumbnail', ['id' => $file->id]);
     }
@@ -131,6 +175,7 @@ final class MediaThumbnailTest extends TestCase
 final class FakeThumbnailStorage extends FileStorage
 {
     public int $reads = 0;
+    public bool $unavailable = false;
     public int $writes = 0;
     public string $key;
     public string $deleted;
@@ -138,6 +183,7 @@ final class FakeThumbnailStorage extends FileStorage
     private string $body;
 
     protected function getS3Client() { return $this; }
+    public function getObjectUrl($bucket, string $key): string { return 'https://storage.example/' . $key; }
 
     public function putObject(array $params): void
     {
@@ -148,6 +194,7 @@ final class FakeThumbnailStorage extends FileStorage
     public function getObject(array $params): array
     {
         ++$this->reads;
+        if ($this->unavailable) throw new \RuntimeException('Storage unavailable');
         $this->key = $params['Key'];
         $this->body = $this->object;
         return ['Body' => $this];
