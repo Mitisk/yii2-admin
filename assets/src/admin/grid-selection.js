@@ -78,11 +78,91 @@
         });
     }
 
+    function listSelect(select, settings = {}) {
+        if (!window.TomSelect || select.tomselect || select.multiple || select.hasAttribute('data-raw-select')) return;
+        const modal = select.closest('.modal');
+        const size = select.id === 'crud-page-size';
+        const searchable = select.options.length > 8;
+        const user = !!select.dataset.userUrl;
+        const placeholder = modal && !user ? select.options[0]?.text : '';
+        const picker = new TomSelect(select, {
+            allowEmptyOption: !modal,
+            onDelete: () => user,
+            maxOptions: null,
+            dropdownParent: modal || 'body',
+            render: {no_results: () => '<div class="no-results">Ничего не найдено</div>'},
+            ...(searchable ? {plugins: ['dropdown_input'], placeholder} : {}),
+            ...(!searchable && !user ? {controlInput: null} : {}),
+            ...settings,
+        });
+        picker.wrapper.classList.remove('form-control');
+        picker.dropdown.classList.add('rl-options');
+        if (placeholder) picker.control.dataset.placeholder = placeholder;
+        if (searchable) {
+            picker.control_input.placeholder = 'Поиск…';
+            picker.control_input.setAttribute('aria-label', 'Поиск по вариантам');
+        }
+        if (select.getAttribute('aria-label')) {
+            picker.focus_node.setAttribute('aria-label', select.getAttribute('aria-label'));
+        }
+
+        // Меню лежит вне прокручиваемой таблицы, а в модальном окне остаётся внутри области фокуса.
+        picker.hook('instead', 'positionDropdown', () => {
+            const rect = picker.control.getBoundingClientRect();
+            const width = Math.min(innerWidth - 16, Math.max(rect.width, size ? 96 : 170));
+            const below = innerHeight - rect.bottom;
+            const above = below < 250 && rect.top > below;
+            const room = (above ? rect.top : below) - 16;
+            Object.assign(picker.dropdown.style, {
+                width: width + 'px',
+                left: Math.max(8, Math.min(size ? rect.right - width : rect.left, innerWidth - width - 8)) + 'px',
+                top: above ? 'auto' : rect.bottom + 5 + 'px',
+                bottom: above ? innerHeight - rect.top + 5 + 'px' : 'auto',
+            });
+            picker.dropdown_content.style.maxHeight = Math.max(50, Math.min(244, room - (searchable ? 60 : 0))) + 'px';
+        });
+        const scroller = select.closest('.table-responsive, .modal-body');
+        scroller?.addEventListener('scroll', () => { if (picker.isOpen) picker.close(); });
+        modal?.addEventListener('hide.bs.modal', () => picker.close());
+    }
+
     function init(root) {
         const one = selector => root.querySelector(selector);
         const each = (selector, fn) => root.querySelectorAll(selector).forEach(fn);
         const layout = one('#rl-layout');
         const list = one('.rl-column-list');
+        each('.modern-table .filters select, #crud-page-size, #rl-operation', select => listSelect(select));
+        const info = one('.rl-info');
+        if (info) {
+            document.getElementById('infoModal').addEventListener('show.bs.modal', () => {
+                $('#infoModalBody').load(info.href, function (_, status) {
+                    if (status === 'error') this.textContent = 'Не удалось загрузить инструкцию.';
+                });
+            });
+        }
+        each('.rl-main details', menu => {
+            const toggle = menu.querySelector('summary');
+            const closeOutside = event => {
+                if (menu.open && !menu.contains(event.target)) menu.open = false;
+            };
+            document.addEventListener('click', closeOutside);
+            document.addEventListener('focusin', closeOutside);
+            menu.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && menu.open) {
+                    menu.open = false;
+                    toggle.focus();
+                }
+            });
+            menu.addEventListener('click', event => {
+                const item = event.target.closest('button, a');
+                if (!item) return;
+                menu.open = false;
+                const target = item.dataset.bsTarget;
+                if (target) {
+                    document.querySelector(target)?.addEventListener('hidden.bs.modal', () => toggle.focus(), {once: true});
+                }
+            });
+        });
         if (window.Sortable) {
             Sortable.create(list, {handle: '.rl-grip', animation: 130});
         }
@@ -254,8 +334,8 @@
                 const show = operation.value === group.dataset.field;
                 group.hidden = !show;
                 select.disabled = !show;
-                if (select.dataset.userUrl && show && !select.tomselect) {
-                    new TomSelect(select, {
+                if (show && !select.tomselect) {
+                    listSelect(select, select.dataset.userUrl ? {
                         valueField: 'id', labelField: 'label', searchField: [], maxItems: 1,
                         placeholder: 'Введите имя или логин',
                         load: async (text, callback) => {
@@ -266,7 +346,7 @@
                                 callback(users.map(u => ({id: u.id, label: (u.name || u.login) + ' · #' + u.id})));
                             } catch (_) { callback(); }
                         },
-                    });
+                    } : {});
                 }
                 if (select.tomselect) show ? select.tomselect.enable() : select.tomselect.disable();
             });

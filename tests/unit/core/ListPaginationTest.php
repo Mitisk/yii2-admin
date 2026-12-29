@@ -7,6 +7,7 @@ namespace Mitisk\Yii2Admin\tests\unit\core;
 use DOMDocument;
 use DOMXPath;
 use Mitisk\Yii2Admin\core\components\ListPageSize;
+use Mitisk\Yii2Admin\models\AdminModelInfo;
 use Mitisk\Yii2Admin\tests\_app\models\Note;
 use Mitisk\Yii2Admin\tests\TestCase;
 use Yii;
@@ -15,6 +16,76 @@ use yii\web\Response;
 
 final class ListPaginationTest extends TestCase
 {
+    public function testSelectFilterHasOneResetOptionAndPreservesZero(): void
+    {
+        $this->registerNoteComponent();
+        $this->loginAs(self::ADMIN_ID);
+        $html = $this->runAction('admin/core/index', [
+            'model_class' => Note::class, 'Note' => ['published' => '0'],
+        ]);
+        $document = new DOMDocument();
+        $document->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($document);
+        $filter = '//thead//select[@name="Note[published]"]';
+        self::assertSame(1, $xpath->query($filter . '/option[@value=""]')->length);
+        self::assertSame('Все', $xpath->evaluate('string(' . $filter . '/option[@value=""])'));
+        self::assertSame('0', $xpath->evaluate('string(' . $filter . '/option[@selected]/@value)'));
+        self::assertNotEmpty($xpath->evaluate('string(' . $filter . '/@aria-label)'));
+    }
+
+    public function testInstructionShortcutRequiresContentAndRespectsPermissions(): void
+    {
+        $this->registerNoteComponent();
+        $this->loginAs(self::ADMIN_ID);
+        $render = function (): DOMXPath {
+            $html = $this->runAction('admin/core/index', ['model_class' => Note::class]);
+            $document = new DOMDocument();
+            $document->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING);
+            return new DOMXPath($document);
+        };
+        $add = '//details//a[contains(., "Добавить инструкцию")]';
+        $icon = '//div[@class="rl-main"]/a[@aria-label="Инструкция"][i][following-sibling::*[1][@class="rl-more"]]';
+        $info = new AdminModelInfo(['model_class' => Note::class]);
+        $empty = $render();
+        self::assertSame(1, $empty->query($add)->length);
+        self::assertSame(0, $empty->query($icon)->length);
+        $info->content = '<p>&nbsp; <br></p>';
+        self::assertTrue($info->save());
+        self::assertSame(1, $render()->query($add)->length);
+        $viewer = $this->createUser('instruction-reader', [Note::class . '\view']);
+        $this->loginAs($viewer->id);
+        self::assertSame(0, $render()->query($add . ' | ' . $icon)->length);
+        foreach (['<p>Порядок работы</p>', '<p><img src="/example.png"></p>'] as $content) {
+            $info->content = $content;
+            self::assertTrue($info->save());
+            $page = $render();
+            self::assertSame(1, $page->query($icon)->length);
+            self::assertSame('', trim($page->evaluate('string(' . $icon . ')')));
+            self::assertSame(0, $page->query('//details//a[contains(@href, "instruction")]')->length);
+        }
+    }
+
+    public function testCompactToolbarKeepsSearchAndColumnFiltersIndependent(): void
+    {
+        $this->registerNoteComponent();
+        $this->loginAs(self::ADMIN_ID);
+        $query = ['Note' => ['search' => '0', 'published' => '0'], 'sort' => '-title', 'per-page' => 50];
+        $html = $this->runAction('admin/core/index', ['model_class' => Note::class] + $query);
+        $document = new DOMDocument();
+        $document->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($document);
+        self::assertSame(0, $xpath->query('//nav[@aria-label="Представления"]')->length);
+        self::assertSame(1, $xpath->query('//details//button[@data-bs-target="#rl-columns"]')->length);
+        self::assertSame(1, $xpath->query('//details//button[@data-bs-target="#rl-save"]')->length);
+        self::assertSame('1', $xpath->evaluate('string(//*[@class="rl-filter-count"])'));
+        self::assertSame(1, $xpath->query('//a[@class="rl-chip"]')->length);
+        $clear = $xpath->evaluate('string(//a[@aria-label="Очистить поиск"]/@href)');
+        $remove = $xpath->evaluate('string(//a[@class="rl-chip"]/@href)');
+        $context = ['sort' => '-title', 'per-page' => '50'];
+        self::assertEquals($context + ['Note' => ['published' => '0']], $this->queryFromUrl($clear));
+        self::assertEquals($context + ['Note' => ['search' => '0']], $this->queryFromUrl($remove));
+    }
+
     public function testPageLinksKeepQueryAndSortingAndFiltersStartOnFirstPage(): void
     {
         $this->registerNoteComponent();

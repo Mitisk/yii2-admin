@@ -16,6 +16,9 @@ class GridView extends \yii\grid\GridView
     /** @var bool Скрывать строку фильтров, если нет активной фильтрации */
     public $collapsibleFilters = true;
 
+    /** В списке с отдельными метками фильтров строку можно оставить свёрнутой. */
+    public bool $expandActiveFilters = true;
+
     public $layout = "{items}\n"
         . '<div class="pagination-wrapper">'
         . "{summary}\n{pager}</div>";
@@ -122,7 +125,7 @@ class GridView extends \yii\grid\GridView
 
         $options = $this->filterRowOptions;
 
-        if ($this->collapsibleFilters && !$this->hasActiveFilters()) {
+        if ($this->collapsibleFilters && (!$this->expandActiveFilters || !$this->hasActiveFilters())) {
             $existing = $options['style'] ?? '';
             $options['style'] = 'display:none;' . $existing;
         }
@@ -252,13 +255,15 @@ class GridView extends \yii\grid\GridView
     protected function registerFilterToggleJs(): void
     {
         $gridId = $this->options['id'];
-        $active = $this->hasActiveFilters() ? 'true' : 'false';
+        $active = $this->expandActiveFilters && $this->hasActiveFilters() ? 'true' : 'false';
         $js = <<<JS
 (function(){
     var gridId = '{$gridId}';
     var active = {$active};
     var btn = document.querySelector('.js-toggle-filters');
     if (!btn) return;
+    btn.setAttribute('aria-controls', gridId + '-filters');
+    btn.setAttribute('aria-expanded', String(active));
     if (active) btn.classList.add('active');
     btn.addEventListener('click', function() {
         var row = document.querySelector('#' + gridId + '-filters');
@@ -266,6 +271,7 @@ class GridView extends \yii\grid\GridView
         var hidden = row.style.display === 'none';
         row.style.display = hidden ? '' : 'none';
         btn.classList.toggle('active', hidden);
+        btn.setAttribute('aria-expanded', String(hidden));
     });
 })();
 JS;

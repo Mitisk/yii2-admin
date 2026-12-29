@@ -229,6 +229,17 @@ class Field extends Widget implements FieldInterface
         if (!isset($config['label']) && $fieldClass->label) {
             $config['label'] = $fieldClass->label;
         }
+        if (!$export && is_array($config['filter'] ?? null)) {
+            // Yii добавляет пустой option самостоятельно. У фильтра должен быть один способ сброса.
+            $empty = $config['filter'][''] ?? '';
+            unset($config['filter']['']);
+            $config['filterInputOptions'] = ($config['filterInputOptions'] ?? []) + [
+                'class' => 'form-control',
+                'id' => null,
+                'prompt' => in_array($empty, ['', '---'], true) ? 'Все' : $empty,
+                'aria-label' => 'Фильтр по полю «' . ($config['label'] ?? $column) . '»',
+            ];
+        }
         return $config;
     }
 
@@ -295,9 +306,10 @@ class Field extends Widget implements FieldInterface
 
         $class = trim($colClass . ' ' . $fieldClass->wrapperClass);
 
-        return '<fieldset class="' . $class . '">'
-            . $fieldClass->renderField()
-            . '</fieldset>';
+        return Html::tag('fieldset', $fieldClass->renderField(), [
+            'class' => $class,
+            'data-record-field' => $fieldClass->name ?: null,
+        ]);
     }
 
     /**
@@ -320,6 +332,15 @@ class Field extends Widget implements FieldInterface
         return $field instanceof PostedField
             && !filter_var($field->readonly, FILTER_VALIDATE_BOOLEAN)
             && $field->canRender();
+    }
+
+    /** Простые значения без файлов, связей, публикации или собственных обработчиков. */
+    public function canReuseValue(): bool
+    {
+        $field = $this->_buildField();
+        return $field->canRender() && !filter_var($field->readonly, FILTER_VALIDATE_BOOLEAN)
+            && (in_array($field::class, [TextField::class, NumberField::class], true)
+                || ($field::class === TextareaField::class && !in_array($field->viewtype, ['html', 'visual'], true)));
     }
 
     /** Допускаем только одиночные поля, которые можно менять без обработки связей. */

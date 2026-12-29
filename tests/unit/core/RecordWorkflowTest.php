@@ -41,7 +41,7 @@ final class RecordWorkflowTest extends TestCase
         $html = $this->runAction('admin/core/create', ['model_class' => Note::class],
             ['Note' => ['title' => 'Проверка', 'author_id' => 1]]);
         self::assertSame($count, Note::find()->count());
-        self::assertStringNotContainsString('>Удалить</a>', $html);
+        self::assertStringNotContainsString('class="rf-btn rf-delete"', $html);
         self::assertStringContainsString('Проверка', $html);
     }
 
@@ -91,7 +91,7 @@ final class RecordWorkflowTest extends TestCase
         $note = $this->createNote();
         $this->loginAs(self::ADMIN_ID);
         $html = $this->runAction('admin/core/update', ['model_class' => Note::class, 'id' => $note->id]);
-        self::assertFalse(str_contains($html, '>Удалить</a>'));
+        self::assertStringNotContainsString('class="rf-btn rf-delete"', $html);
     }
 
     public function testPartialUploadAbortsSave(): void
@@ -154,7 +154,7 @@ final class RecordWorkflowTest extends TestCase
             'model_class' => Note::class, 'id' => $note->id, 'list' => ['page' => 3],
         ]);
         self::assertMatchesRegularExpression('~/test-notes/delete/[^"]+list%5Bpage%5D=3~', $html);
-        self::assertStringContainsString('beforeunload', $html);
+        self::assertStringContainsString('record-form.min.js', $html);
     }
 
     public function testSearchZeroIsNotEmpty(): void

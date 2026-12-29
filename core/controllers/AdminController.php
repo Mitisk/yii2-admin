@@ -6,6 +6,7 @@ use Mitisk\Yii2Admin\components\BaseController;
 use Mitisk\Yii2Admin\core\components\BatchEditor;
 use Mitisk\Yii2Admin\core\components\ListViews;
 use Mitisk\Yii2Admin\core\components\ListPageSize;
+use Mitisk\Yii2Admin\core\components\RecordEditor;
 use Mitisk\Yii2Admin\core\components\RecordWriter;
 use Mitisk\Yii2Admin\core\components\XlsxExporter;
 use Mitisk\Yii2Admin\core\models\AdminModel;
@@ -357,6 +358,34 @@ class AdminController extends BaseController
         return $query;
     }
 
+    private function submitRecord(AdminModel $model): ?Response
+    {
+        $post = Yii::$app->request->post();
+        $editor = new RecordEditor($model);
+        if (array_key_exists('_recordDraft', $post)) {
+            $editor->storeDraft($post['_recordDraft']);
+            return $this->asJson(['saved' => true]);
+        }
+        $record = $model->getModel();
+        $new = $record->isNewRecord;
+        if (!RecordWriter::save($model, $post)) {
+            $message = $new ? 'Ошибка при добавлении записи' : 'Ошибка при обновлении записи';
+            if ($this->formTemplate !== '_form' && $record->hasErrors()) {
+                $message .= ': ' . \yii\helpers\Html::encode(implode(', ', $record->getFirstErrors()));
+            }
+            Yii::$app->session->setFlash('error', $message);
+            return null;
+        }
+        $editor->clearDraft();
+        Yii::$app->session->setFlash('success', $new ? 'Запись успешно добавлена' : 'Запись успешно обновлена');
+        $action = match (Yii::$app->request->post('_recordNext')) {
+            'stay' => $model->canUpdate() ? 'update' : 'index',
+            'new' => $model->canCreate() ? 'create' : 'index',
+            default => 'index',
+        };
+        return $this->redirect($model->getUrls($action));
+    }
+
     public function actionCreate()
     {
         /** @var AdminModel $model */
@@ -367,14 +396,11 @@ class AdminController extends BaseController
             throw new \yii\web\ForbiddenHttpException();
         }
 
-        if (\Yii::$app->request->isPost) {
-            $modelData = $model->getModel();
-            if (RecordWriter::save($model, Yii::$app->request->post())) {
-                Yii::$app->session->setFlash('success', 'Запись успешно добавлена');
-                return $this->redirect($model->getUrls('index'));
-            }
-
-            Yii::$app->session->setFlash('error', 'Ошибка при добавлении записи: ' . implode(', ', $modelData->getFirstErrors()));
+        if (Yii::$app->request->isGet && Yii::$app->request->get('copy') !== null) {
+            (new RecordEditor($model))->copyFrom(Yii::$app->request->get('copy'));
+        }
+        if (Yii::$app->request->isPost && ($result = $this->submitRecord($model))) {
+            return $result;
         }
 
         return $this->render($this->actionCreateTemplate, [
@@ -393,14 +419,8 @@ class AdminController extends BaseController
             throw new ForbiddenHttpException('Правка записей в этом разделе запрещена.');
         }
 
-        if (\Yii::$app->request->isPost) {
-            $modelData = $model->getModel();
-            if (RecordWriter::save($model, Yii::$app->request->post())) {
-                Yii::$app->session->setFlash('success', 'Запись успешно обновлена');
-                return $this->redirect($model->getUrls('index'));
-            }
-
-            Yii::$app->session->setFlash('error', 'Ошибка при обновлении записи: ' . implode(', ', $modelData->getFirstErrors()));
+        if (Yii::$app->request->isPost && ($result = $this->submitRecord($model))) {
+            return $result;
         }
 
         return $this->render($this->actionUpdateTemplate, [

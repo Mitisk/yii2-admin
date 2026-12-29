@@ -24,6 +24,17 @@ class AdminModelInfo extends ActiveRecord
         return '{{%admin_model_info}}';
     }
 
+    /** После очистки редактор может оставить пустой абзац с переносом строки. */
+    public static function hasInstruction(string $modelClass): bool
+    {
+        $html = (string)static::find()->select('content')->where(['model_class' => $modelClass])->scalar();
+        if (preg_match('/<(?:img|video|audio|iframe|svg|embed|object)\b/i', $html)) {
+            return true;
+        }
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return (bool)preg_match('/[^\s\p{Cf}]/u', $text);
+    }
+
     /**
      * {@inheritdoc}
      */

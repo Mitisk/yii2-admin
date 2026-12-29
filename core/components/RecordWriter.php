@@ -21,7 +21,12 @@ final class RecordWriter
         $new = $record->isNewRecord;
         $old = $record->getOldAttributes();
         $submitted = $record->getAttributes();
-        $ok = self::write($model, static function () use ($model, $record, $new, $old): bool {
+        $ok = self::write($model, static function () use ($model, $record, $new, $old, $post): bool {
+            if (!$new && array_key_exists('_recordVersion', $post)
+                && !RecordEditor::isCurrent($record, $post['_recordVersion'])) {
+                $record->addError('', 'Запись уже изменена. Откройте актуальную версию и проверьте свои правки.');
+                return false;
+            }
             if (!$record->save() || !$model->afterSave() || $record->hasErrors()) {
                 return false;
             }

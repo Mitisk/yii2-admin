@@ -273,7 +273,7 @@ echo $form->field($model, 'file_path')
                             <?= \yii\helpers\Html::label(\yii\helpers\Html::encode($label), 'search-field-' . $name, ['class' => 'body-title mb-10']) ?>
                             <?= \yii\helpers\Html::dropDownList($model->formName() . '[search_fields][' . $name . ']',
                                 $searchFields[$name] ?? '', ['' => 'Не выбрано'] + $model::SEARCH_MODES,
-                                ['id' => 'search-field-' . $name, 'class' => 'form-select']) ?>
+                                ['id' => 'search-field-' . $name, 'class' => 'tom-select']) ?>
                         </div>
                     <?php endforeach; ?>
                 </div>

@@ -3,9 +3,9 @@ use yii\helpers\Html;
 
 $values = $formName === '' ? $model->listQuery : ($model->listQuery[$formName] ?? []);
 $chips = [];
-foreach (['search' => 'Поиск'] + $views->labels as $key => $label) {
+foreach ($views->labels as $key => $label) {
     $value = $values[$key] ?? null;
-    if ($value === null || $value === '' || $value === []) {
+    if ($key === 'search' || $value === null || $value === '' || $value === []) {
         continue;
     }
     $remove = $filterRoute;
@@ -26,10 +26,18 @@ foreach (['search' => 'Поиск'] + $views->labels as $key => $label) {
     $chips[] = Html::a(Html::encode($label . ' · ' . $value) . ' <span aria-hidden="true">×</span>', $remove,
         ['class' => 'rl-chip', 'aria-label' => 'Убрать фильтр «' . $label . '»']);
 }
-if ($chips) : ?>
+?>
+<button type="button" class="rl-btn js-toggle-filters" title="Фильтры по колонкам"
+        aria-label="Фильтры по колонкам<?= $chips ? ', активно ' . count($chips) : '' ?>">
+    <i class="icon-sliders" aria-hidden="true"></i><span>Фильтры</span>
+    <?php if ($chips) : ?><span class="rl-filter-count"><?= count($chips) ?></span><?php endif; ?>
+</button>
+<?php if ($chips) : ?>
     <div class="rl-tools rl-chips">
         <?= implode('', $chips) ?>
-        <?= Html::a('Сбросить фильтры', ['index', 'page-alias' => $model->component->alias,
-            'preset' => $views->id, 'per-page' => $model->listQuery['per-page']], ['class' => 'rl-reset']) ?>
+        <?php if (count($chips) > 1 || (is_string($searchText) && $searchText !== '')) : ?>
+            <?= Html::a('Сбросить всё', ['index', 'page-alias' => $model->component->alias,
+                'preset' => $views->id, 'per-page' => $model->listQuery['per-page']], ['class' => 'rl-reset']) ?>
+        <?php endif; ?>
     </div>
 <?php endif ?>

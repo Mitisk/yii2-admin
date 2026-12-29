@@ -26,21 +26,24 @@ $export = $model->canExport() && XlsxExporter::isAvailable();
     <?= Html::beginForm($model->getUrls('batch'), 'post', ['id' => 'rl-batch-form', 'class' => 'rl-stack']) ?>
     <?= Html::hiddenInput('selection', '') ?>
     <p>Действие затронет все выбранные записи, включая другие страницы. Всего <strong data-count>0</strong>.</p>
-    <label class="rl-field">Действие
-        <select name="operation" required>
+    <div class="rl-field">
+        <label for="rl-operation">Действие</label>
+        <select id="rl-operation" name="operation" required>
             <option value="">Выберите действие</option>
             <?php foreach ($actions as $key => $action) : ?>
                 <option value="<?= Html::encode($key) ?>"><?= Html::encode($action['label']) ?></option>
             <?php endforeach ?>
         </select>
-    </label>
+    </div>
     <?php foreach ($actions as $key => $action) : ?>
         <?php if ($action['kind'] === 'choice') : ?>
-            <label class="rl-field" hidden data-field="<?= Html::encode($key) ?>">Новое значение
+            <div class="rl-field" hidden data-field="<?= Html::encode($key) ?>">
+                <label for="<?= Html::encode('batch-' . $action['attribute']) ?>">Новое значение</label>
                 <?= Html::dropDownList('value', null, $action['values'], [
+                    'id' => 'batch-' . $action['attribute'],
                     'prompt' => 'Выберите значение', 'required' => true, 'disabled' => true,
                 ]) ?>
-            </label>
+            </div>
         <?php elseif ($action['kind'] === 'user') : ?>
             <div class="rl-field" hidden data-field="<?= Html::encode($key) ?>">
                 <label for="<?= Html::encode('batch-' . $action['attribute']) ?>">Пользователь</label>
