@@ -179,6 +179,8 @@ final class ComponentDoctorTest extends TestCase
         $html = $this->runAction('admin/components/update', ['id' => $component->id]);
 
         self::assertIsString($html);
+        self::assertStringContainsString('id="form-canvas"', $html);
+        self::assertStringContainsString('/sortablejs/Sortable.min.js', $html);
         self::assertStringContainsString('id="tab-doctor"', $html);
         self::assertStringContainsString('no_such_field', $html);
         self::assertStringContainsString('id="tab-export"', $html);

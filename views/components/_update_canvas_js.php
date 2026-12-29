@@ -276,44 +276,25 @@ $this->registerJsVar(
     function initSortable() {
         if (typeof Sortable === 'undefined') return;
 
-        const shared = {
-            group: { name: 'canvas', pull: 'clone', put: false },
-            animation: 150, sort: false, handle: '.drag-icon',
-        };
-
-        new Sortable(elAvail, { ...shared,
-            onEnd(evt) { if (evt.to === elCanvas) handleDrop(evt, false); }
-        });
-        if (elPublic) {
-            new Sortable(elPublic, { ...shared,
-                onEnd(evt) { if (evt.to === elCanvas) handleDrop(evt, false); }
-            });
-        }
-        new Sortable(elContent, { ...shared,
-            onEnd(evt) { if (evt.to === elCanvas) handleDrop(evt, true); }
-        });
-
-        if (elLinks) {
-            new Sortable(elLinks, { ...shared,
-                onEnd(evt) {
-                    if (evt.to === elCanvas) handleDrop(evt, true, true);
-                }
+        for (const palette of [elAvail, elPublic, elContent, elLinks]) {
+            if (!palette) continue;
+            new Sortable(palette, {
+                group: { name: 'canvas', pull: 'clone', put: false },
+                draggable: '.canvas-field-pill', handle: '.drag-icon',
+                animation: 150, sort: false,
             });
         }
 
         new Sortable(elCanvas, {
             group: 'canvas', animation: 150, handle: '.drag-icon',
-            ghostClass: 'sortable-ghost', filter: '#canvas-empty',
+            ghostClass: 'sortable-ghost', draggable: '.canvas-item',
             onUpdate(evt) {
-                // #canvas-empty is always the first DOM child (even when hidden),
-                // so SortableJS indices are always +1 relative to canvasItems.
-                const moved = canvasItems.splice(evt.oldIndex - 1, 1)[0];
-                canvasItems.splice(evt.newIndex - 1, 0, moved);
+                const moved = canvasItems.splice(evt.oldDraggableIndex, 1)[0];
+                canvasItems.splice(evt.newDraggableIndex, 0, moved);
                 syncHidden();
             },
             onAdd(evt) {
-                // Удаляем клон который добавил Sortable — мы рендерим сами
-                evt.item.remove();
+                handleDrop(evt, evt.from === elContent || evt.from === elLinks, evt.from === elLinks);
             },
         });
     }
@@ -340,10 +321,13 @@ $this->registerJsVar(
     }
 
     function handleDrop(evt, isContent, isLink) {
-        evt.item.remove(); // удаляем клон из DOM
-
-        const offset = elEmpty.style.display === 'none' ? 0 : 1;
-        const insertIdx = Math.max(0, evt.newIndex - offset);
+        // Считаем только поля перед вставкой. Заглушка остаётся в DOM даже на заполненном холсте.
+        let insertIdx = 0;
+        for (const child of elCanvas.children) {
+            if (child === evt.item) break;
+            if (child.classList.contains('canvas-item')) insertIdx++;
+        }
+        evt.item.remove();
 
         let newItem = { id: genId(), isContent, width: '100' };
 
@@ -605,7 +589,6 @@ $this->registerJsVar(
         renderLinkPalette();
         renderCanvas();
         syncHidden();
-        initSortable();
     });
 })();
 JS,
