@@ -16,6 +16,7 @@ namespace Mitisk\Yii2Admin\controllers;
 
 
 use Mitisk\Yii2Admin\components\FileUploader;
+use Mitisk\Yii2Admin\core\components\GlobalSearch;
 use Mitisk\Yii2Admin\models\AdminUser;
 use Yii;
 use yii\helpers\FileHelper;
@@ -37,6 +38,22 @@ class AjaxController extends Controller
      * Base RBAC role names that carry no meaningful info and must be hidden.
      */
     private const BASE_ROLES = ['guest', 'user'];
+
+    public function actionGlobalSearch(): array
+    {
+        $request = Yii::$app->request;
+        if (!$request->isPost) {
+            throw new \yii\web\MethodNotAllowedHttpException();
+        }
+        Yii::$app->response->format = Response::FORMAT_JSON;
+        Yii::$app->response->headers->set('Cache-Control', 'no-store');
+        $query = $request->post('q', '');
+        $recent = $request->post('recent', []);
+        if (!is_string($query) || !is_array($recent) || mb_strlen($query) > 100) {
+            return [];
+        }
+        return (new GlobalSearch())->find(trim($query), $recent);
+    }
 
     /**
      * Загрузка аватарок в админке.

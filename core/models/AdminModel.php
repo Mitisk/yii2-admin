@@ -31,10 +31,16 @@ class AdminModel extends BaseObject
 
     public ?\Mitisk\Yii2Admin\core\components\FileChanges $fileChanges = null;
 
-    public function __construct($model)
+    public function __construct($model, ?\Mitisk\Yii2Admin\models\AdminModel $component = null)
     {
         $this->setModel($model);
-        $this->setComponent();
+        if ($component === null) {
+            $this->setComponent();
+        } elseif ($component->model_class === $this->_modelClassName && $component->view) {
+            $this->component = $component;
+        } else {
+            throw new \InvalidArgumentException('Компонент не соответствует модели.');
+        }
         parent::__construct();
     }
 
@@ -605,10 +611,16 @@ class AdminModel extends BaseObject
      */
     protected function buildSearchConditions($searchValue)
     {
-        $conditions = [];
         $fields = $this->component->getSearchFields();
+        return $this->searchConditions($searchValue, $fields ?: array_fill_keys($this->_model->attributes(), 'contains'));
+    }
+
+    /** @param array<string, string> $fields Только разрешённые для этого поиска атрибуты. */
+    public function searchConditions(string $searchValue, array $fields): array
+    {
+        $conditions = [];
         foreach ($this->_model->attributes() as $attribute) {
-            $mode = $fields ? ($fields[$attribute] ?? null) : 'contains';
+            $mode = $fields[$attribute] ?? null;
             if ($mode === 'exact') {
                 $column = $this->_model::getTableSchema()->columns[$attribute] ?? null;
                 if ($column && $column->phpType === 'integer' && !preg_match('/^[+-]?\d+$/D', $searchValue)) {

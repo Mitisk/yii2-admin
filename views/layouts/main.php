@@ -4,11 +4,13 @@
 /** @var string $content */
 
 use Mitisk\Yii2Admin\assets\AppAsset;
+use Mitisk\Yii2Admin\assets\GlobalSearchAsset;
 use Mitisk\Yii2Admin\widgets\Alert;
 use Mitisk\Yii2Admin\widgets\Breadcrumbs;
 use yii\bootstrap5\Html;
 
 AppAsset::register($this);
+GlobalSearchAsset::register($this);
 
 $this->registerCsrfMetaTags();
 $this->registerMetaTag(['charset' => Yii::$app->charset], 'charset');
@@ -105,6 +107,11 @@ $this->registerJs("
                                 <?php endif; ?>
                             </div>
                             <div class="header-grid">
+                                <button type="button" class="gs-trigger" aria-haspopup="dialog" aria-controls="global-search"
+                                        aria-label="Поиск по админке" aria-keyshortcuts="Control+k Meta+k" title="Поиск по админке">
+                                    <i class="icon-search" aria-hidden="true"></i>
+                                    <span>Поиск</span><kbd>Ctrl K</kbd>
+                                </button>
 
                                 <a href="/" target="_blank" rel="noopener" class="header-site-link" title="Открыть сайт">
                                     <i class="icon-external-link"></i>
@@ -176,6 +183,7 @@ $this->registerJs("
     </div>
     <!-- /#wrapper -->
 
+    <?= $this->renderFile(__DIR__ . '/_global-search.php') ?>
     <?php $this->endBody() ?>
     </body>
     </html>

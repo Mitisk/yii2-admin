@@ -334,6 +334,14 @@ class Field extends Widget implements FieldInterface
             && $field->canRender();
     }
 
+    /** В поиске показываем только доступный обычный текст, без связей и HTML. */
+    public function canSearchText(): bool
+    {
+        $field = $this->_buildField();
+        return $field->canRender() && ($field::class === TextField::class
+            || ($field::class === TextareaField::class && !in_array($field->viewtype, ['html', 'visual'], true)));
+    }
+
     /** Простые значения без файлов, связей, публикации или собственных обработчиков. */
     public function canReuseValue(): bool
     {
