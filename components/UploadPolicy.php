@@ -49,6 +49,21 @@ final class UploadPolicy
             if (!is_scalar($value)) {
                 throw new \InvalidArgumentException('Проверьте настройки хранилища.');
             }
+            if ($setting->attribute === 'trash_days' && filter_var($value, FILTER_VALIDATE_INT, [
+                'options' => ['min_range' => 0, 'max_range' => MediaTrash::MAX_DAYS],
+            ]) === false) {
+                throw new \InvalidArgumentException('Срок хранения в корзине должен быть целым числом от 0 до ' . MediaTrash::MAX_DAYS . '.');
+            }
+            if ($setting->attribute === 'thumbnail_mode' && !isset(MediaThumbnail::MODES[$value])) {
+                throw new \InvalidArgumentException('Выберите режим создания миниатюр.');
+            }
+            if (isset(MediaThumbnail::LIMITS[$setting->attribute])) {
+                [$min, $max] = MediaThumbnail::LIMITS[$setting->attribute];
+                $number = filter_var($value, FILTER_VALIDATE_INT);
+                if ($number === false || $number < $min || $number > $max) {
+                    throw new \InvalidArgumentException("$setting->label — целое число от $min до $max.");
+                }
+            }
             if (in_array($setting->attribute, ['upload_max_count', 'upload_max_mb'], true)) {
                 $number = filter_var($value, FILTER_VALIDATE_INT);
                 if (!$number || $number < 1 || $number > intdiv(PHP_INT_MAX, 1048576)) {

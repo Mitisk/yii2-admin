@@ -49,9 +49,27 @@ final class UploadSettingsTest extends TestCase
         $this->runAction('admin/media/upload', [], ['batchSize' => 3]);
     }
 
+    public function testTrashRetentionCanBeDisabled(): void
+    {
+        $this->save(['trash_days' => '0']);
+        Settings::clearCache();
+        self::assertSame(0, Yii::$app->settings->get(File::class, 'trash_days'));
+    }
+
+    public function testThumbnailSettings(): void
+    {
+        self::assertSame('off', Yii::$app->settings->get(File::class, 'thumbnail_mode'));
+        $this->save(['thumbnail_mode' => 'upload', 'thumbnail_size' => '512', 'thumbnail_quality' => '73']);
+        Settings::clearCache();
+        self::assertSame('upload', Yii::$app->settings->get(File::class, 'thumbnail_mode'));
+        self::assertSame(512, Yii::$app->settings->get(File::class, 'thumbnail_size'));
+        self::assertSame(73, Yii::$app->settings->get(File::class, 'thumbnail_quality'));
+    }
+
     public function testInvalidRulesRejectWholeSave(): void
     {
-        foreach (['upload_extensions' => ['php'], 'upload_max_mb' => '0', 'upload_max_count' => '-1', 's3_access' => 'other'] as $name => $value) {
+        foreach (['upload_extensions' => ['php'], 'upload_max_mb' => '0', 'upload_max_count' => '-1', 's3_access' => 'other',
+            'thumbnail_mode' => 'other', 'thumbnail_size' => '1025', 'thumbnail_quality' => '2', 'trash_days' => '-1'] as $name => $value) {
             $html = $this->save(['upload_max_mb' => '2', $name => $value]);
             Settings::clearCache();
             self::assertSame(25, (int)Yii::$app->settings->get(File::class, 'upload_max_mb'));

@@ -82,7 +82,9 @@
                 const url = linkFor(item);
                 if (url && image(item)) {
                     const thumb = new Image();
-                    thumb.src = url.href;
+                    thumb.loading = 'lazy';
+                    thumb.onerror = () => thumb.remove();
+                    thumb.src = item.thumbnail || url.href;
                     thumb.alt = '';
                     row.append(thumb);
                 }

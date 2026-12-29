@@ -2,6 +2,7 @@
 
 use Mitisk\Yii2Admin\assets\MediaLibraryAsset;
 use Mitisk\Yii2Admin\components\MediaLibrary;
+use Mitisk\Yii2Admin\components\MediaOperations;
 use Mitisk\Yii2Admin\components\UploadPolicy;
 use Mitisk\Yii2Admin\components\FileStorage;
 use yii\helpers\Html;
@@ -17,8 +18,14 @@ if (!$picker) {
     $this->params['breadcrumbs'][] = $this->title;
 }
 MediaLibraryAsset::register($this);
+$outputs = array_intersect(UploadPolicy::FORMATS, MediaLibrary::IMAGE_TYPES);
+$outputs = array_intersect_key($outputs, array_flip(UploadPolicy::extensions()));
+$canEdit = $manage && $outputs;
+if ($canEdit) {
+    \Mitisk\Yii2Admin\assets\MediaEditorAsset::register($this);
+}
 $urls = [];
-foreach (['browse', 'folder', 'remove-folder', 'move', 'upload', 'usage', 'delete'] as $action) {
+foreach (['browse', 'stats', 'folder', 'remove-folder', 'move', 'upload', 'usage', 'delete', 'source', 'image-copy', 'batch', 'scan', 'replace'] as $action) {
     $urls[$action] = Url::to(['/admin/media/' . $action]);
 }
 $limit = MediaLibrary::sizeLimit();
@@ -54,6 +61,15 @@ $storage = Yii::createObject(FileStorage::class);
         </label>
         <label>Загружен с<input id="ml-from" type="date"></label>
         <label>По<input id="ml-to" type="date"></label>
+        <?php if ($manage): ?>
+            <label class="ml-review">Проверка
+                <select id="ml-review" aria-label="Проверка файлов">
+                    <option value="">Все файлы</option>
+                    <option value="duplicates">Дубликаты</option>
+                    <option value="unused">Без привязок</option>
+                </select>
+            </label>
+        <?php endif ?>
         <button class="ml-plain" id="ml-reset">Сбросить</button>
     </div>
 
@@ -69,6 +85,9 @@ $storage = Yii::createObject(FileStorage::class);
             <div class="ml-storage" title="Хранилище для новых файлов">
                 <i class="icon-database"></i>
                 <?= Html::encode($storage->label()) ?>
+                <?php if (!$picker && $manage): ?>
+                    <button class="ml-icon" id="ml-stats" title="Статистика хранилищ" aria-label="Статистика хранилищ" aria-haspopup="dialog"><i class="icon-pie-chart"></i></button>
+                <?php endif ?>
                 <?php if (!$picker && Yii::$app->user->can('admin')): ?>
                     <a href="<?= Html::encode(Url::to(['/admin/settings/index', 'tab' => 'FILE_STORAGE'])) ?>" aria-label="Настройки хранилища" title="Настройки хранилища"><i class="icon-settings"></i></a>
                 <?php endif ?>
@@ -80,8 +99,21 @@ $storage = Yii::createObject(FileStorage::class);
                 <span id="ml-count" role="status"></span>
                 <?php if ($manage): ?>
                     <button id="ml-edit" class="ml-icon" title="Изменить папку" aria-label="Изменить папку" hidden><i class="icon-edit-2"></i></button>
+                    <button id="ml-select" class="ml-plain" aria-pressed="false"><i class="icon-check-square"></i><span>Выбрать</span></button>
                 <?php endif ?>
             </div>
+            <?php if ($manage): ?>
+                <div id="ml-check" role="status" hidden></div>
+                <div id="ml-batch" data-limit="<?= MediaOperations::BATCH_SIZE ?>" hidden>
+                    <span id="ml-selected" role="status"></span>
+                    <button id="ml-select-page" class="ml-plain">Вся страница</button>
+                    <button id="ml-clear" class="ml-plain">Снять выбор</button>
+                    <button id="ml-transfer"><i class="icon-folder"></i>Переместить</button>
+                    <button id="ml-restore-selected" hidden><i class="icon-rotate-ccw"></i>Восстановить</button>
+                    <button id="ml-discard"><i class="icon-trash-2"></i>В корзину</button>
+                </div>
+                <div id="ml-report" role="status" hidden></div>
+            <?php endif ?>
             <div id="ml-progress" role="status" hidden></div>
             <div id="ml-alert" role="alert" hidden></div>
             <div id="ml-items"></div>
@@ -104,6 +136,28 @@ $storage = Yii::createObject(FileStorage::class);
     </div>
 
     <?php if ($manage): ?>
+        <?php if (!$picker): ?>
+            <dialog id="ml-stats-dialog" aria-labelledby="ml-stats-title">
+                <div class="ml-row"><strong id="ml-stats-title">Статистика хранилищ</strong>
+                    <button class="ml-icon" data-close aria-label="Закрыть"><i class="icon-x"></i></button>
+                </div>
+                <div id="ml-summary" role="status"></div>
+                <button id="ml-duplicates" hidden>Показать дубликаты</button>
+            </dialog>
+        <?php endif ?>
+        <dialog id="ml-transfer-dialog" aria-labelledby="ml-transfer-title">
+            <form>
+                <div class="ml-row"><strong id="ml-transfer-title">Переместить файлы</strong>
+                    <button type="button" class="ml-icon" data-close aria-label="Закрыть"><i class="icon-x"></i></button>
+                </div>
+                <label>Папка<select id="ml-destination" aria-label="Папка назначения"></select></label>
+                <div role="alert"></div>
+                <div class="ml-row">
+                    <button type="button" data-close>Отмена</button>
+                    <button class="ml-primary" type="submit">Переместить</button>
+                </div>
+            </form>
+        </dialog>
         <dialog id="ml-folder-dialog" aria-labelledby="ml-folder-title">
             <form>
                 <div class="ml-row"><strong id="ml-folder-title"></strong>
@@ -125,6 +179,9 @@ $storage = Yii::createObject(FileStorage::class);
         </div>
         <div id="ml-preview"></div>
         <strong id="ml-filename"></strong>
+        <?php if ($canEdit): ?>
+            <button type="button" class="ml-plain" id="ml-edit-image" hidden><i class="icon-edit-3"></i>Редактировать изображение</button>
+        <?php endif ?>
         <dl></dl>
         <div id="ml-usage" aria-live="polite"></div>
         <?php if ($manage): ?>
@@ -136,7 +193,15 @@ $storage = Yii::createObject(FileStorage::class);
         </div>
         <div role="status"></div>
         <?php if ($manage): ?>
-            <button class="ml-plain" id="ml-delete" hidden><i class="icon-trash-2"></i> Удалить файл</button>
+            <input id="ml-replacement" type="file" hidden>
+            <div class="ml-row ml-file-actions">
+                <button class="ml-plain" id="ml-replace" hidden><i class="icon-refresh-cw"></i>Заменить файл</button>
+                <button class="ml-plain" id="ml-restore" hidden><i class="icon-rotate-ccw"></i>Восстановить</button>
+                <button class="ml-plain" id="ml-delete" hidden><i class="icon-trash-2"></i>В корзину</button>
+            </div>
         <?php endif ?>
     </dialog>
+    <?php if ($canEdit): ?>
+        <?= $this->renderFile(__DIR__ . '/_editor.php', ['outputs' => array_unique($outputs)]) ?>
+    <?php endif ?>
 </div>

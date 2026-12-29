@@ -2,6 +2,9 @@
 use yii\helpers\Html;
 use yii\helpers\ArrayHelper;
 use Mitisk\Yii2Admin\components\UploadPolicy;
+use Mitisk\Yii2Admin\components\MediaThumbnail;
+use Mitisk\Yii2Admin\components\MediaTrash;
+use Mitisk\Yii2Admin\components\cron\CronRunner;
 use yii\helpers\Url;
 
 /** @var \Mitisk\Yii2Admin\models\Settings[] $settings */
@@ -100,6 +103,57 @@ if (!$description) {
                     Применяется меньший предел.</div>
             </div>
         <?php endif ?>
+        <?php if (isset($items['trash_days'])): $days = $items['trash_days']; ?>
+            <div class="fs-limits" id="trash-settings">
+                <strong>Корзина медиабиблиотеки</strong>
+                <div class="fs-pair">
+                    <label><?= Html::encode($days->label) ?>
+                        <?= Html::input('number', "Settings[{$days->id}]", $days->value, [
+                            'id' => 'trash_days', 'min' => 0, 'max' => MediaTrash::MAX_DAYS, 'required' => true,
+                        ]) ?>
+                    </label>
+                </div>
+                <div class="fs-note">0 отключает автоочистку. Новый срок действует и для файлов, которые уже в корзине.
+                    До окончательного удаления файлы занимают место, а публичные ссылки продолжают работать.
+                    Очистку выполняет <?= Html::a('планировщик', ['/admin/cron/index']) ?>.</div>
+                <?php if (time() - (int)CronRunner::heartbeat() > CronRunner::SILENCE_AFTER): ?>
+                    <div class="fs-note fs-warning" id="trash-warning" <?= (int)$days->value ? '' : 'hidden' ?>>
+                        <i class="icon-alert-circle"></i> Диспетчер не запускается. Проверьте расписание на сервере,
+                        чтобы корзина очищалась автоматически.
+                    </div>
+                <?php endif ?>
+            </div>
+        <?php endif ?>
+        <?php if (isset($items['thumbnail_mode'], $items['thumbnail_size'], $items['thumbnail_quality'])):
+            $mode = $items['thumbnail_mode']; ?>
+            <div class="fs-limits" id="thumbnail-settings">
+                <strong>Миниатюры медиабиблиотеки</strong>
+                <?php if (MediaThumbnail::supported()): ?>
+                    <div class="fs-pair">
+                        <label><?= Html::encode($mode->label) ?>
+                            <?= Html::dropDownList("Settings[{$mode->id}]", $mode->value, MediaThumbnail::MODES,
+                                ['id' => 'thumbnail_mode', 'aria-label' => $mode->label]) ?>
+                        </label>
+                    </div>
+                    <div class="fs-note" id="thumbnail-hint"></div>
+                    <div id="thumbnail-options" hidden>
+                        <div class="fs-pair">
+                            <?php foreach (MediaThumbnail::LIMITS as $attr => [$min, $max]):
+                                $curr = $items[$attr]; ?>
+                                <label><?= Html::encode($curr->label) ?>
+                                    <?= Html::input('number', "Settings[{$curr->id}]", $curr->value,
+                                        ['id' => $attr, 'min' => $min, 'max' => $max, 'required' => true]) ?>
+                                </label>
+                            <?php endforeach ?>
+                        </div>
+                        <div class="fs-note">Для JPEG, PNG и WebP. Сервер хранит миниатюры в локальном кеше 7 дней.
+                            Если миниатюры в кеше нет, сервер заново читает оригинал, в том числе из S3.</div>
+                    </div>
+                <?php else: ?>
+                    <div class="fs-note">Для создания миниатюр включите расширение PHP GD с поддержкой WebP.</div>
+                <?php endif ?>
+            </div>
+        <?php endif ?>
     </div>
 </div>
 <?php
@@ -132,6 +186,7 @@ $this->registerCss(<<<'CSS'
 #storage-settings #storage-status[data-ok=true] { color: var(--fs-accent); }
 #storage-settings #storage-status[data-ok=false] { color: #ce4a48; }
 #storage-settings .fs-limits { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--Stroke); }
+#storage-settings .fs-warning { border-left: 3px solid #e8a345; padding: 3px 10px; color: var(--Heading); }
 #storage-settings strong { font-size: 16px; font-weight: 600; }
 #storage-settings fieldset { margin-top: 16px; }
 #storage-settings .fs-formats { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
@@ -160,9 +215,28 @@ $this->registerJs(<<<'JS'
         status.textContent = changed ? 'Сохраните изменения перед проверкой подключения.' : hint;
         return changed;
     }
-    for (const select of form.querySelectorAll('select')) {
+    for (const select of document.querySelectorAll('#storage-settings select')) {
         const picker = new TomSelect(select, {controlInput: null, onDelete: () => false});
         picker.focus_node.setAttribute('aria-label', select.getAttribute('aria-label'));
+    }
+    const warning = document.getElementById('trash-warning');
+    if (warning) document.getElementById('trash_days').addEventListener('input', event => {
+        warning.hidden = !(event.target.valueAsNumber > 0);
+    });
+    const mode = document.getElementById('thumbnail_mode');
+    if (mode) {
+        const options = document.getElementById('thumbnail-options');
+        const updateMode = () => {
+            options.hidden = mode.value === 'off';
+            for (const input of options.querySelectorAll('input')) input.disabled = options.hidden;
+            document.getElementById('thumbnail-hint').textContent = ({
+                off: 'В списке загружаются оригиналы изображений.',
+                lazy: 'Сервер создаёт миниатюру, когда изображение впервые появляется в списке.',
+                upload: 'Для новых файлов используется загружаемый оригинал без повторного чтения из S3. Для старых — при первом показе.'
+            })[mode.value];
+        };
+        mode.addEventListener('change', updateMode);
+        updateMode();
     }
     form.addEventListener('change', update);
     form.addEventListener('input', update);

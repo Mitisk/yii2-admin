@@ -14,6 +14,7 @@ use Mitisk\Yii2Admin\models\Page;
 use Mitisk\Yii2Admin\Module;
 use Yii;
 use yii\db\ActiveRecord;
+use yii\db\ActiveQuery;
 use yii\db\Query;
 use yii\helpers\Url;
 use yii\web\BadRequestHttpException;
@@ -106,6 +107,9 @@ final class MediaUsage
     /** Дополнительные связи помимо исходного владельца. */
     public static function inUse(File $file): bool
     {
+        if (File::find()->where(['media_original_id' => $file->id])->exists()) {
+            return true;
+        }
         if ((new Query())->from(self::TABLE)->where(['file_id' => $file->id])->exists()) {
             return true;
         }
@@ -118,16 +122,49 @@ final class MediaUsage
     /** Обращаемся к текстам только при проверке одного файла, не при построении плиток. */
     private static function htmlReferences(File $file): \Generator
     {
-        if ($file->s3_private || !$file->path) return;
+        yield from self::referencesForBatch([$file]);
+    }
+
+    /** Сначала исключаем владельцев, исходники и привязки полей в БД. Тексты проверяем пачками. */
+    public static function filterUnused(ActiveQuery $query): void
+    {
+        $query->andWhere(['class_name' => null, 'item_id' => null, 'field_name' => null])
+            ->andWhere(['not in', 'id', (new Query())->select('file_id')->from(self::TABLE)])
+            ->andWhere(['not in', 'id', File::find()->select('media_original_id')->where(['not', ['media_original_id' => null]])]);
+        $used = [];
+        $candidates = (clone $query)->select(['id', 'path', 's3_private'])->orderBy('id');
+        foreach ($candidates->batch(100) as $files) {
+            foreach (self::referencesForBatch($files) as $id => $ref) {
+                $used[$id] = true;
+            }
+        }
+        if ($used) $query->andWhere(['not in', 'id', array_keys($used)]);
+    }
+
+    private static function referencePath(File $file): string
+    {
         $path = $file->getResolvedPath();
         $root = Yii::getAlias('@webroot', false);
         if ($root && str_starts_with($path, $root . '/')) {
             $path = substr($path, strlen($root));
         }
-        $path = ltrim($path, '/');
-        if ($path === '') return;
-        $paths = array_unique([$path, implode('/', array_map('rawurlencode', explode('/', $path)))]);
-        $pattern = '~(?:^|[/\s"\'(=])' . preg_quote($path, '~') . '(?=$|[\s"\'?#)>])~';
+        return ltrim($path, '/');
+    }
+
+    private static function referencesForBatch(array $files): \Generator
+    {
+        $paths = $patterns = [];
+        foreach ($files as $file) {
+            if ($file->s3_private || !$file->path) continue;
+            $path = self::referencePath($file);
+            if ($path === '') continue;
+            $paths[] = $path;
+            $paths[] = implode('/', array_map('rawurlencode', explode('/', $path)));
+            $paths[] = htmlspecialchars($path, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $patterns[$file->id] = '~(?:^|[/\s"\'(=])' . preg_quote($path, '~') . '(?=$|[\s"\'?#)>])~';
+        }
+        if (!$paths) return;
+        $paths = array_unique($paths);
         $sources = [
             [AdminNote::class, 'text'],
             [AdminModelInfo::class, 'content'],
@@ -156,8 +193,12 @@ final class MediaUsage
             $query = (new Query())->select(['id', $field])->from($class::tableName())->where(['or like', $field, $paths]);
             foreach ($query->each(100, $class::getDb()) as $row) {
                 $html = html_entity_decode($row[$field], ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                if (!preg_match($pattern, $html) && !preg_match($pattern, rawurldecode($html))) continue;
-                yield ['class_name' => $class, 'item_id' => $row['id'], 'field_name' => $field];
+                $decoded = rawurldecode($html);
+                foreach ($patterns as $id => $pattern) {
+                    if (preg_match($pattern, $html) || preg_match($pattern, $decoded)) {
+                        yield $id => ['class_name' => $class, 'item_id' => $row['id'], 'field_name' => $field];
+                    }
+                }
             }
         }
     }
@@ -171,6 +212,10 @@ final class MediaUsage
         }
         foreach (self::htmlReferences($file) as $row) $refs[] = $row;
         $items = [];
+        $copies = File::find()->where(['media_original_id' => $file->id])->count();
+        if ($copies) {
+            $items[] = ['name' => 'Оригинал для копий · ' . $copies, 'url' => null];
+        }
         $components = AdminModel::find()->where(['model_class' => array_column($refs, 'class_name'), 'view' => 1])
             ->indexBy('model_class')->all();
         foreach ($refs as $ref) {

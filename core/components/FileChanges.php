@@ -23,6 +23,12 @@ final class FileChanges
     public function remove(File $file): bool
     {
         $path = $file->getResolvedPath();
+        $sharedPath = File::find()->where(['storage_type' => $file->storage_type, 'path' => $file->path])
+            ->andWhere(['<>', 'id', $file->id])->exists();
+        if ($file->storage_type === FileStorage::TYPE_LOCAL && str_starts_with($path, 'uploads/')
+            && !str_contains($path, '..') && !str_contains($path, '\\')) {
+            $path = Yii::createObject(FileStorage::class)->localPath(substr($path, strlen('uploads/')));
+        }
         if ($file->storage_type === FileStorage::TYPE_LOCAL && str_starts_with($path, '/web/')
             && !str_contains($path, '..') && !str_contains($path, '\\')) {
             $path = str_starts_with($path, '/web/uploads/')
@@ -33,7 +39,7 @@ final class FileChanges
         if (!$file->delete()) {
             return false;
         }
-        $this->removed[] = [$path, $file->storage_type];
+        if (!$sharedPath) $this->removed[] = [$path, $file->storage_type];
         return true;
     }
 

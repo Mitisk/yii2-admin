@@ -23,6 +23,10 @@ use yii\helpers\FileHelper;
  * @property int $file_size
  * @property bool $s3_private
  * @property bool $media_restricted
+ * @property int|null $media_original_id
+ * @property string|null $media_hash
+ * @property int|null $media_trashed_at
+ * @property string|null $media_trash_storage
  */
 class File extends \yii\db\ActiveRecord
 {
@@ -239,5 +243,11 @@ class File extends \yii\db\ActiveRecord
         );
 
         return parent::beforeDelete();
+    }
+
+    public function afterDelete(): void
+    {
+        parent::afterDelete();
+        \Mitisk\Yii2Admin\components\MediaThumbnail::forget($this);
     }
 }

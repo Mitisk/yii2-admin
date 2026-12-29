@@ -13,6 +13,7 @@ use Mitisk\Yii2Admin\models\File;
 class FileStorage extends Component
 {
     const TYPE_LOCAL = 'local';
+    public const IMAGE_LIMIT = 50 * 1048576;
     const TYPE_FTP = 'ftp';
     const TYPE_S3 = 's3';
 
@@ -199,6 +200,141 @@ class FileStorage extends Component
             case self::TYPE_LOCAL:
             default:
                 return $this->existsLocal($path);
+        }
+    }
+
+    /** Читаем объект по сохранённому ключу без публичного URL и зависимости от CORS.
+     * @return resource Поток закрывает Response после отправки.
+     */
+    public function openImage(File $file)
+    {
+        $limit = self::IMAGE_LIMIT;
+        if (!in_array($file->mime_type, MediaLibrary::IMAGE_TYPES, true) || $file->file_size > $limit) {
+            throw new \yii\web\BadRequestHttpException('Выберите JPEG, PNG или WebP размером до 50 МБ.');
+        }
+        $stream = $this->openFile($file, $limit);
+        try {
+            MediaLibrary::checkImage(stream_get_meta_data($stream)['uri'], $file->mime_type);
+            return $stream;
+        } catch (\Throwable $e) {
+            fclose($stream);
+            throw $e;
+        }
+    }
+
+    private function localFilename(string $path): string
+    {
+        $relative = ltrim(str_replace('\\', '/', $path), '/');
+        if (str_starts_with($relative, 'web/')) {
+            $relative = substr($relative, 4);
+        }
+        if (str_starts_with($relative, 'uploads/')) {
+            $root = realpath($this->localPath(''));
+            $relative = substr($relative, 8);
+        } else {
+            $root = realpath(Yii::getAlias('@webroot'));
+        }
+        $location = $root ? realpath($root . DIRECTORY_SEPARATOR . $relative) : false;
+        if (!$location || !str_starts_with($location, $root . DIRECTORY_SEPARATOR) || !is_file($location)) {
+            throw new \RuntimeException('Файл недоступен.');
+        }
+        return $location;
+    }
+
+    /** @return resource */
+    public function openFile(File $file, int $limit)
+    {
+        $path = $file->getResolvedPath();
+        $stream = null;
+        try {
+            if ($file->storage_type === self::TYPE_LOCAL) {
+                $stream = fopen($this->localFilename($path), 'rb');
+            } elseif ($file->storage_type === self::TYPE_FTP) {
+                $connection = $this->getFtpConnection();
+                if (!$connection) throw new \RuntimeException();
+                try {
+                    $size = ftp_size($connection, $path);
+                    $stream = tmpfile();
+                    if ($size <= 0 || $size > $limit || !ftp_fget($connection, $stream, $path, FTP_BINARY)) {
+                        throw new \RuntimeException();
+                    }
+                } finally {
+                    ftp_close($connection);
+                }
+            } elseif ($file->storage_type === self::TYPE_S3) {
+                $stream = tmpfile();
+                $object = $this->getS3Client()->getObject([
+                    'Bucket' => Yii::$app->settings->get(File::class, 's3_bucket'),
+                    'Key' => $path, 'Range' => 'bytes=0-' . $limit,
+                ]);
+                $body = $object['Body'];
+                try {
+                    while (!$body->eof()) {
+                        $chunk = $body->read(65536);
+                        if ($chunk === '') break;
+                        if (fwrite($stream, $chunk) !== strlen($chunk) || ftell($stream) > $limit) {
+                            throw new \RuntimeException();
+                        }
+                    }
+                } finally {
+                    $body->close();
+                }
+            }
+            if (!$stream || fstat($stream)['size'] > $limit) {
+                throw new \RuntimeException();
+            }
+            rewind($stream);
+            return $stream;
+        } catch (\Throwable $e) {
+            if (is_resource($stream)) fclose($stream);
+            if ($e instanceof \yii\web\BadRequestHttpException) throw $e;
+            Yii::warning(['file' => $file->id, 'error' => $e::class], __METHOD__);
+            throw new \yii\web\BadRequestHttpException('Не удалось прочитать файл. Проверьте доступ к хранилищу.');
+        }
+    }
+
+    /** Заменяем по сохранённому ключу, даже если настройки новых загрузок изменились.
+     * @param resource $stream
+     */
+    public function overwrite(File $file, $stream): void
+    {
+        $path = $file->getResolvedPath();
+        rewind($stream);
+        if ($file->storage_type === self::TYPE_S3) {
+            $params = [
+                'Bucket' => Yii::$app->settings->get(File::class, 's3_bucket'),
+                'Key' => $path, 'Body' => $stream, 'ContentType' => $file->mime_type,
+            ];
+            if (!$file->s3_private) $params['ACL'] = 'public-read';
+            $this->getS3Client()->putObject($params);
+            return;
+        }
+        if ($file->storage_type === self::TYPE_FTP) {
+            $connection = $this->getFtpConnection();
+            if (!$connection) throw new \RuntimeException();
+            $temp = $path . '.' . Yii::$app->security->generateRandomString(16) . '.tmp';
+            try {
+                if (!@ftp_fput($connection, $temp, $stream, FTP_BINARY) || !@ftp_rename($connection, $temp, $path)) {
+                    @ftp_delete($connection, $temp);
+                    throw new \RuntimeException();
+                }
+            } finally {
+                ftp_close($connection);
+            }
+            return;
+        }
+        if ($file->storage_type !== self::TYPE_LOCAL) throw new \RuntimeException();
+        $destination = $this->localFilename($path);
+        $temp = tempnam(dirname($destination), 'media-');
+        if (!$temp) throw new \RuntimeException();
+        try {
+            $size = fstat($stream)['size'];
+            if (file_put_contents($temp, $stream) !== $size
+                || !chmod($temp, fileperms($destination) & 0777) || !rename($temp, $destination)) {
+                throw new \RuntimeException();
+            }
+        } finally {
+            if (is_file($temp)) unlink($temp);
         }
     }
 

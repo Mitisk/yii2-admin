@@ -4,6 +4,7 @@ namespace Mitisk\Yii2Admin\fields;
 use Mitisk\Yii2Admin\components\UploadPolicy;
 use Mitisk\Yii2Admin\components\MediaUsage;
 use Mitisk\Yii2Admin\components\MediaLibrary;
+use Mitisk\Yii2Admin\components\MediaThumbnail;
 use Mitisk\Yii2Admin\models\File;
 use yii\helpers\ArrayHelper;
 use yii\helpers\Html;
@@ -465,6 +466,8 @@ class FileField extends Field
             foreach ($files as $file) {
                 $i++;
                 $filename = uniqid() . '.' . $file->extension;
+                $mediaHash = hash_file('sha256', $file->tempName);
+                $thumbnail = MediaThumbnail::prepare($file->tempName, (string)$file->type);
 
                 // Серверный путь компонента — сохраняем локально
                 if ($componentFilePath) {
@@ -505,6 +508,7 @@ class FileField extends Field
                         ->getModel()->id;
                     $fileModel->field_name = $this->name;
                     $fileModel->filename = $file->name;
+                    $fileModel->media_hash = $mediaHash;
                     $fileModel->file_size = $file->size;
                     $fileModel->mime_type = $file->type;
                     $fileModel->storage_type = $storageType;
@@ -526,6 +530,7 @@ class FileField extends Field
                     }
 
                     if ($fileModel->save()) {
+                        MediaThumbnail::remember($fileModel, $thumbnail);
                         $relatedModel = $this->model->getModel();
                         if ($relatedModel->hasAttribute($this->name)) {
                             $relatedModel->setAttribute(

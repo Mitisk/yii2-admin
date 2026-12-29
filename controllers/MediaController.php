@@ -7,8 +7,9 @@ namespace Mitisk\Yii2Admin\controllers;
 use Mitisk\Yii2Admin\components\BaseController;
 use Mitisk\Yii2Admin\components\FileStorage;
 use Mitisk\Yii2Admin\components\MediaLibrary;
+use Mitisk\Yii2Admin\components\MediaOperations;
+use Mitisk\Yii2Admin\components\MediaThumbnail;
 use Mitisk\Yii2Admin\components\MediaUsage;
-use Mitisk\Yii2Admin\core\components\FileChanges;
 use Mitisk\Yii2Admin\models\File;
 use Mitisk\Yii2Admin\components\UploadPolicy;
 use Yii;
@@ -26,7 +27,8 @@ final class MediaController extends BaseController
     {
         return [
             'verbs' => ['class' => VerbFilter::class, 'actions' => [
-                'index' => ['GET'], 'browse' => ['GET'], 'usage' => ['GET'], '*' => ['POST'],
+                'index' => ['GET'], 'browse' => ['GET'], 'usage' => ['GET'], 'source' => ['GET'],
+                'thumbnail' => ['GET'], 'stats' => ['GET'], '*' => ['POST'],
             ]],
         ];
     }
@@ -40,7 +42,7 @@ final class MediaController extends BaseController
         if (!parent::beforeAction($action)) {
             return false;
         }
-        $read = in_array($action->id, ['index', 'browse', 'usage'], true);
+        $read = in_array($action->id, ['index', 'browse', 'usage', 'thumbnail'], true);
         if (!($read ? MediaLibrary::canView() : MediaLibrary::canManage())) {
             throw new ForbiddenHttpException('Недостаточно прав для работы с медиабиблиотекой.');
         }
@@ -57,34 +59,57 @@ final class MediaController extends BaseController
         return (new MediaLibrary())->browse(Yii::$app->request->queryParams);
     }
 
-    private function findFile(mixed $id): File
+    private function findFile(mixed $id, bool $trash = false): File
     {
         $id = filter_var($id, FILTER_VALIDATE_INT);
-        $file = $id ? (new MediaLibrary())->files()->andWhere(['id' => $id])->one() : null;
+        $file = $id ? (new MediaLibrary())->files($trash)->andWhere(['id' => $id])->one() : null;
         if (!$file) {
             throw new NotFoundHttpException('Файл недоступен.');
         }
         return $file;
     }
 
-    public function actionUsage($id): array
+    public function actionUsage($id, $trash = 0): array
     {
-        $items = MediaUsage::describe($this->findFile($id));
-        return ['items' => $items, 'canDelete' => !$items && MediaLibrary::canManage()];
+        $file = $this->findFile($id, (bool)$trash);
+        $items = MediaUsage::describe($file);
+        $manage = MediaLibrary::canManage();
+        return [
+            'items' => $items,
+            'canDelete' => !$items && $manage,
+            'canReplace' => !$trash && $manage && MediaOperations::canReplace($file),
+        ];
+    }
+
+    public function actionScan(): array
+    {
+        return (new MediaOperations())->scan(Yii::$app->request->post('cursor', 0), Yii::createObject(FileStorage::class));
+    }
+
+    public function actionBatch(): array
+    {
+        $request = Yii::$app->request;
+        return (new MediaOperations())->batch($request->post('operation'), $request->post('ids'), $request->post('folder'));
+    }
+
+    public function actionReplace(): array
+    {
+        $file = $this->findFile(Yii::$app->request->post('id'));
+        $upload = UploadedFile::getInstanceByName('file');
+        if (!$upload) throw new BadRequestHttpException('Выберите файл для замены.');
+        $version = Yii::$app->request->post('version');
+        if (!is_string($version)) throw new BadRequestHttpException('Откройте карточку файла заново.');
+        $updated = (new MediaOperations())->replace($file, $upload, Yii::createObject(FileStorage::class), $version);
+        return (new MediaLibrary())->describe($updated);
     }
 
     public function actionDelete(): array
     {
-        $changes = new FileChanges();
-        $db = File::getDb();
-        $id = $db->transaction(function () use ($changes) {
-            $file = $this->findFile(Yii::$app->request->post('id'));
-            if ($file->class_name || $file->item_id || $file->field_name || !$changes->remove($file)) {
-                throw new \yii\web\ConflictHttpException('Файл используется. Удалите привязки и повторите попытку.');
-            }
-            return $file->id;
-        });
-        $changes->finish($db);
+        $id = Yii::$app->request->post('id');
+        $result = (new MediaOperations())->batch('delete', [$id], null);
+        if (!$result['done']) {
+            throw new \yii\web\ConflictHttpException('Файл используется. Удалите привязки и повторите попытку.');
+        }
         return ['id' => $id];
     }
 
@@ -128,6 +153,49 @@ final class MediaController extends BaseController
         $folder = $library->folderId(Yii::$app->request->post('folder'));
         $file->updateAttributes(['media_folder_id' => $folder]);
         return ['id' => $file->id];
+    }
+
+    public function actionStats(): array
+    {
+        return (new MediaLibrary())->stats();
+    }
+
+    public function actionThumbnail($id, $trash = 0): Response
+    {
+        $file = $this->findFile($id, (bool)$trash);
+        Yii::$app->session->close();
+        $bytes = MediaThumbnail::get($file, Yii::createObject(FileStorage::class));
+        if (!$bytes) throw new NotFoundHttpException('Миниатюра недоступна.');
+
+        $response = Yii::$app->response->sendContentAsFile($bytes, 'preview.webp', [
+            'mimeType' => 'image/webp', 'inline' => true,
+        ]);
+        $response->headers->set('Cache-Control', 'private, no-store');
+        $response->headers->set('X-Content-Type-Options', 'nosniff');
+        return $response;
+    }
+
+    public function actionSource($id): Response
+    {
+        $file = $this->findFile($id);
+        $stream = Yii::createObject(FileStorage::class)->openImage($file);
+        $response = Yii::$app->response->sendStreamAsFile($stream, 'image', ['mimeType' => $file->mime_type]);
+        $response->headers->set('Cache-Control', 'private, no-store');
+        $response->headers->set('X-Content-Type-Options', 'nosniff');
+        return $response;
+    }
+
+    public function actionImageCopy(): array
+    {
+        $file = $this->findFile(Yii::$app->request->post('id'));
+        $upload = UploadedFile::getInstanceByName('file');
+        if (!$upload) {
+            throw new BadRequestHttpException('Не удалось получить изображение. Проверьте размер файла.');
+        }
+        $library = new MediaLibrary();
+        $copy = $library->upload($upload, null, Yii::createObject(FileStorage::class), $file);
+        $copy->refresh();
+        return $library->describe($copy);
     }
 
     public function actionUpload(): array
