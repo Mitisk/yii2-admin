@@ -131,6 +131,7 @@ $this->registerJs("
                             <!-- main-content-wrap -->
                             <div class="main-content-wrap">
 
+                                <?php if (empty($this->params['customHeading'])): ?>
                                 <div class="flex items-center flex-wrap justify-between gap20 mb-27">
                                     <h3><?= $this->title ?><?php if (isset($this->params['recordCount'])): ?><span class="record-count"><?= (int)$this->params['recordCount'] ?></span><?php endif ?></h3>
 
@@ -142,6 +143,7 @@ $this->registerJs("
                                     <?php endif ?>
                                 </div>
 
+                                <?php endif ?>
                                 <?= Alert::widget() ?>
 
                                 <?= $content ?>

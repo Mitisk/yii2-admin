@@ -9,6 +9,11 @@
 
     var urls = (window.adminConfig && window.adminConfig.urls) || {};
 
+    document.querySelectorAll('.db-avatar img').forEach(function (image) {
+        image.addEventListener('error', function () { image.remove(); });
+        if (image.complete && !image.naturalWidth) image.remove();
+    });
+
     function csrf() {
         var meta = document.querySelector('meta[name="csrf-token"]');
         return meta ? meta.getAttribute('content') : '';
@@ -58,8 +63,30 @@
     var topRow = document.querySelector('.dashboard-top-widget-section');
     var sortable = null;
 
+    // Ручка вне выпадающего меню работает и для виджетов из проекта.
+    function prepareHandles() {
+        var cards = topRow.querySelectorAll('.dashboard-top-widget-item');
+        topRow.hidden = !topRow.childElementCount;
+        cards.forEach(function (card) {
+            var handle = card.querySelector('.db-grip');
+            if (!handle) {
+                handle = document.createElement('button');
+                handle.className = 'db-grip db-icon';
+                handle.type = 'button';
+                handle.title = 'Перетащите виджет или используйте стрелки';
+                handle.setAttribute('aria-label', 'Переместить виджет стрелками: ' +
+                    (card.querySelector('.db-stat__title')?.textContent || card.dataset.name));
+                handle.innerHTML = '<i class="fas fa-grip-vertical" aria-hidden="true"></i>';
+                card.prepend(handle);
+            }
+            handle.hidden = cards.length < 2;
+        });
+    }
+
     function initSortable() {
-        if (!topRow || typeof Sortable === 'undefined') {
+        if (!topRow) return;
+        prepareHandles();
+        if (typeof Sortable === 'undefined') {
             return;
         }
         if (sortable) {
@@ -67,7 +94,7 @@
         }
         sortable = new Sortable(topRow, {
             draggable: '.dashboard-top-widget-item',
-            handle: '.dashboard-top-widget-item-move',
+            handle: '.db-grip, .dashboard-top-widget-item-move',
             animation: 150,
             ghostClass: 'sortable-ghost',
             chosenClass: 'sortable-chosen',
@@ -76,13 +103,18 @@
             preventOnFilter: false,
             onEnd: function (event) {
                 if (event.oldIndex !== event.newIndex) {
-                    saveOrder();
+                    saveOrder(event.item, event.oldIndex);
                 }
             }
         });
     }
 
-    function saveOrder() {
+    function saveOrder(card, oldIndex) {
+        function revert() {
+            card.remove();
+            topRow.insertBefore(card, topRow.children[oldIndex] || null);
+            toast('Не удалось сохранить порядок виджетов', true);
+        }
         var aliases = Array.prototype.map.call(
             topRow.querySelectorAll('.dashboard-top-widget-item'),
             function (item) {
@@ -92,16 +124,34 @@
         if (!aliases.length) {
             return;
         }
+        topRow.setAttribute('aria-busy', 'true');
+        if (sortable) sortable.option('disabled', true);
         post(urls.updateWidgetOrder, { aliases: JSON.stringify(aliases) })
             .then(function (data) {
-                if (!data.success) {
-                    toast('Порядок не сохранился: ' + (data.message || 'ошибка'), true);
-                }
+                if (!data.success) revert();
             })
-            .catch(function () {
-                toast('Порядок не сохранился: нет связи с сервером', true);
+            .catch(revert)
+            .finally(function () {
+                topRow.removeAttribute('aria-busy');
+                if (sortable) sortable.option('disabled', false);
             });
     }
+
+    topRow?.addEventListener('keydown', function (event) {
+        var grip = event.target.closest('.db-grip');
+        if (!grip || topRow.hasAttribute('aria-busy')) return;
+        var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        var card = grip.closest('.dashboard-top-widget-item');
+        var cards = Array.from(topRow.querySelectorAll('.dashboard-top-widget-item'));
+        var next = cards[cards.indexOf(card) + step];
+        if (!next) return;
+        var oldIndex = Array.from(topRow.children).indexOf(card);
+        topRow.insertBefore(card, step > 0 ? next.nextSibling : next);
+        grip.focus();
+        saveOrder(card, oldIndex);
+    });
 
     // --- Верхний ряд: добавить и скрыть ---
 
@@ -173,10 +223,7 @@
                 var holder = document.createElement('div');
                 // Разметка приходит с нашего сервера — это отрисованный виджет
                 holder.innerHTML = data.html;
-                var addButton = topRow.querySelector('.dashboard-add-top-widget-section');
-                while (holder.firstElementChild) {
-                    topRow.insertBefore(holder.firstElementChild, addButton);
-                }
+                while (holder.firstElementChild) topRow.appendChild(holder.firstElementChild);
                 if (row) {
                     row.remove();
                     refreshPickEmpty();
@@ -235,6 +282,17 @@
             return;
         }
 
+        var move = target.closest('.dashboard-top-widget-item-move');
+        if (move) {
+            event.preventDefault();
+            var grip = move.closest('.dashboard-top-widget-item').querySelector('.db-grip');
+            if (grip && !grip.hidden) {
+                grip.focus();
+                toast(grip.title);
+            }
+            return;
+        }
+
         var hide = target.closest('.dashboard-top-widget-item-hide');
         if (hide) {
             event.preventDefault();
@@ -290,47 +348,45 @@
 
     $(document).on('click', '.dashboard-add-center-widget-section', function (event) {
         event.preventDefault();
-        var $block = $(this);
-
-        $.get(urls.componentPopup, function (html) {
-            var $modal = $(html);
-            $('body').append($modal);
-            var modal = new bootstrap.Modal($modal.get(0), { backdrop: true, keyboard: true });
+        var trigger = this;
+        if (trigger.disabled) return;
+        trigger.disabled = true;
+        $.get(urls.componentPopup).done(function (html) {
+            var $modal = $(html).appendTo('body');
+            var modal = new bootstrap.Modal($modal.get(0));
             modal.show();
-
             $modal.on('click', '#component-picker-apply', function () {
-                var alias = $modal.find('#component-select').val();
-                if (!alias) {
-                    toast('Выберите компонент', true);
-                    return;
-                }
-                $.ajax({
-                    url: urls.saveComponent,
-                    method: 'POST',
-                    data: { alias: alias, _csrf: csrf() },
-                    dataType: 'json'
-                }).done(function (response) {
-                    if (response.success) {
-                        $block.replaceWith(response.html);
-                        modal.hide();
-                    } else {
-                        toast(response.message || 'Компонент не сохранился', true);
-                    }
-                }).fail(function () {
-                    toast('Компонент не сохранился: нет связи с сервером', true);
-                });
-            });
-
-            $modal.on('click', '#component-picker-cancel, #component-picker-close', function () {
-                modal.hide();
+                var alias = $modal.find('input[name=alias]:checked').val();
+                if (!alias) return toast('Выберите раздел', true);
+                var button = this;
+                button.disabled = true;
+                post(urls.saveComponent, {alias: alias}).then(function (response) {
+                    if (!response.success) return toast(response.message || 'Раздел не сохранился', true);
+                    $('.db-pinned').html(response.html);
+                    modal.hide();
+                }).catch(function () {
+                    toast('Не удалось закрепить раздел', true);
+                }).finally(function () { button.disabled = false; });
             });
             $modal.on('hidden.bs.modal', function () {
+                modal.dispose();
                 $modal.remove();
+                document.querySelector('.dashboard-add-center-widget-section')?.focus();
             });
-        });
+        }).fail(function () {
+            toast('Не удалось загрузить список разделов', true);
+        }).always(function () { trigger.disabled = false; });
     });
 
     // --- Заметки ---
+
+    $('.db-expand').on('click', function () {
+        var expanded = this.closest('.db-center').classList.toggle('is-expanded');
+        this.setAttribute('aria-pressed', String(expanded));
+        this.title = expanded ? 'Свернуть заметки' : 'Развернуть заметки';
+        this.setAttribute('aria-label', this.title);
+        this.querySelector('i').className = expanded ? 'icon-minimize-2' : 'icon-maximize-2';
+    });
 
     var $editor = $('#text-meta');
     if ($editor.length && $.fn.trumbowyg) {
@@ -339,13 +395,14 @@
         var timer = null;
         var saving = false;
         var lastSent = '';
+        var loaded = false;
 
         $.ajaxSetup({ headers: { 'X-CSRF-Token': csrf() } });
 
         $editor.trumbowyg({
             lang: 'ru',
             imageWidthModalEdit: true,
-            autogrow: true,
+            autogrow: false,
             btns: [
                 ['strong', 'em', 'del'],
                 ['unorderedList', 'orderedList'],
@@ -360,6 +417,9 @@
         var html = function () {
             return $editor.trumbowyg('html');
         };
+        var $noteBox = $editor.closest('.trumbowyg-box');
+        $noteBox.prop('inert', true);
+        $status.text('Загрузка…');
 
         var setStatus = function (text, dirty) {
             $status.text(text).toggleClass('is-dirty', !!dirty);
@@ -367,7 +427,7 @@
         };
 
         var saveNote = function () {
-            if (saving) {
+            if (!loaded || saving) {
                 return;
             }
             var current = html();
@@ -382,7 +442,11 @@
                 .done(function (response) {
                     if (response && response.ok) {
                         lastSent = current;
-                        setStatus('Сохранено', false);
+                        if (html() === lastSent) {
+                            setStatus('Сохранено', false);
+                        } else {
+                            scheduleSave();
+                        }
                     } else {
                         setStatus('Не сохранилось', true);
                     }
@@ -396,16 +460,21 @@
                 });
         };
 
-        $editor.on('tbwchange tbwpaste', function () {
+        function scheduleSave() {
+            if (!loaded) return;
+            clearTimeout(timer);
             if (html() === lastSent) {
                 setStatus('Сохранено', false);
                 return;
             }
-            setStatus('Есть несохранённые изменения', true);
-            if (timer) {
-                clearTimeout(timer);
-            }
+            setStatus('Изменено', true);
             timer = setTimeout(saveNote, 10000);
+        }
+        $editor.on('tbwchange tbwpaste', scheduleSave);
+        // Быстрый ввод сразу после сочетания клавиш может не вызвать tbwchange.
+        $noteBox.on('input', '.trumbowyg-editor', function () {
+            $editor.data('trumbowyg').syncTextarea();
+            scheduleSave();
         });
 
         $save.on('click', function (event) {
@@ -415,7 +484,7 @@
 
         window.addEventListener('beforeunload', function () {
             var current = html();
-            if (current !== lastSent && !saving && navigator.sendBeacon) {
+            if (loaded && current !== lastSent && !saving && navigator.sendBeacon) {
                 var body = new URLSearchParams({ text: current });
                 body.append('_csrf', csrf());
                 navigator.sendBeacon(urls.saveNote, body);
@@ -425,9 +494,13 @@
         $.get(urls.getNote).done(function (response) {
             if (response && response.ok) {
                 $editor.trumbowyg('html', response.text || '');
-                lastSent = String(response.text || '');
-                setStatus('', false);
+                lastSent = html();
+                loaded = true;
+                $noteBox.prop('inert', false);
+                setStatus('Автосохранение', false);
             }
+        }).always(function () {
+            if (!loaded) $status.text('Не удалось загрузить заметки. Обновите страницу.');
         });
     }
 })(jQuery);

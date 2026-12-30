@@ -222,39 +222,39 @@ class AjaxWidgetController extends Controller
     // Рендер HTML попапа со списком компонентов
     public function actionComponentPopup()
     {
-        $components = AdminModel::find()
-            ->select(['name', 'alias'])
-            ->andWhere(['view' => 1])
-            ->andWhere(['not', ['alias' => null]])
-            ->andWhere(['not', ['name' => null]])
-            ->asArray()
-            ->all();
-
+        $components = [];
+        foreach (AdminModel::find()->where(['view' => 1])->orderBy(['name' => SORT_ASC])->all() as $component) {
+            if ($component->name && IndexCenterComponentWidget::resolve($component)) {
+                $components[] = $component;
+            }
+        }
         return $this->renderPartial('_component_popup', [
             'components' => $components,
+            'current' => AdminWidgetComponent::findOne(['user_id' => Yii::$app->user->id])?->component_alias,
         ]);
     }
 
-    // Принимает alias, пишет запись и отдаёт компонент
     public function actionSaveComponent()
     {
         Yii::$app->response->format = Response::FORMAT_JSON;
-
         $alias = Yii::$app->request->post('alias');
-        if (!$alias) {
-            return ['success' => false, 'message' => 'Не передан alias компонента'];
+        if (!is_string($alias) || $alias === '' || !IndexCenterComponentWidget::resolve(AdminModel::findOne(['alias' => $alias]))) {
+            return ['success' => false, 'message' => 'Раздел недоступен. Выберите другой.'];
         }
 
-        AdminWidgetComponent::deleteAll(['user_id' => Yii::$app->user->id]);
-
-        $model = new AdminWidgetComponent();
-        $model->user_id = Yii::$app->user->id;
-        $model->component_alias = $alias;
-        $model->created_at = time();
+        $userId = Yii::$app->user->id;
+        $model = AdminWidgetComponent::findOne(['user_id' => $userId]) ?? new AdminWidgetComponent();
+        if ($model->isNewRecord) {
+            $model->user_id = $userId;
+            $model->created_at = time();
+        }
+        if ($model->component_alias !== $alias) {
+            $model->component_alias = $alias;
+            $model->preset_id = null;
+        }
         $model->updated_at = time();
-
         if (!$model->save()) {
-            return ['success' => false, 'message' => 'Ошибка сохранения', 'errors' => $model->errors];
+            return ['success' => false, 'message' => 'Не удалось сохранить выбор раздела.'];
         }
 
         return ['success' => true, 'html' => IndexCenterComponentWidget::widget()];

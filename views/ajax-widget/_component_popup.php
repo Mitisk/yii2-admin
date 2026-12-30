@@ -1,39 +1,36 @@
 <?php
-/* @var $components array */
+/** @var \Mitisk\Yii2Admin\models\AdminModel[] $components */
+/** @var string|null $current */
+use yii\helpers\Html;
 ?>
-<div class="modal fade" id="component-picker-modal" tabindex="-1" role="dialog" aria-hidden="true">
-    <div class="modal-dialog" role="document">
+<div class="modal fade db-modal" id="component-picker-modal" tabindex="-1" aria-labelledby="db-picker-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
-
             <div class="modal-header">
-                <h5 class="modal-title">Выберите компонент</h5>
-                <button type="button" class="btn-close" data-dismiss="modal" aria-label="Close" id="component-picker-close">×</button>
+                <h5 class="modal-title" id="db-picker-title">Раздел на главной</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
             </div>
-
             <div class="modal-body">
-                <?php if (!empty($components)): ?>
-                    <form id="component-picker-form">
-                        <div class="form-group">
-                            <select id="component-select" name="alias" class="tom-select">
-                                <option value="">— выберите —</option>
-                                <?php foreach ($components as $c): ?>
-                                    <option value="<?= htmlspecialchars($c['alias']) ?>">
-                                        <?= htmlspecialchars($c['name']) ?> (<?= htmlspecialchars($c['alias']) ?>)
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                    </form>
+                <?php if ($components): ?>
+                    <p class="db-modal__hint">Выберите список записей для главной страницы.</p>
+                    <div class="db-sections">
+                        <?php foreach ($components as $component): ?>
+                            <label>
+                                <?= Html::radio('alias', $component->alias === $current, ['value' => $component->alias]) ?>
+                                <?= Html::encode($component->name) ?>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
                 <?php else: ?>
-                    <div>Нет доступных компонентов</div>
+                    <p class="db-modal__hint">Нет доступных разделов.</p>
                 <?php endif; ?>
             </div>
-
             <div class="modal-footer">
-                <button type="button" class="tf-button style-2 tf-info" data-dismiss="modal" id="component-picker-cancel">Отмена</button>
-                <button type="button" class="tf-button w208" id="component-picker-apply">Выбрать</button>
+                <button type="button" class="db-action" data-bs-dismiss="modal">Отмена</button>
+                <?php if ($components): ?>
+                    <button type="button" class="db-action db-action--primary" id="component-picker-apply">Закрепить</button>
+                <?php endif; ?>
             </div>
-
         </div>
     </div>
 </div>

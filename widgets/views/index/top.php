@@ -7,7 +7,7 @@
 use yii\helpers\Html;
 ?>
 
-<div class="tf-section-4 mb-30 dashboard-top-widget-section db-top">
+<div class="dashboard-top-widget-section db-top" role="group" aria-label="Виджеты">
 
     <?php
     foreach ($availableWidgets as $widget) {
@@ -17,10 +17,6 @@ use yii\helpers\Html;
     }
     ?>
 
-    <button type="button" class="db-add dashboard-add-top-widget-section" title="Добавить виджет на главную">
-        <span class="db-add__icon" aria-hidden="true"><i class="icon-plus"></i></span>
-        <span class="db-add__text">Добавить виджет</span>
-    </button>
 </div>
 
 <div class="modal fade db-modal" id="addWidgetModal" tabindex="-1" aria-labelledby="addWidgetModalLabel" aria-hidden="true">

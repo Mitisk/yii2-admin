@@ -79,7 +79,10 @@ class DefaultController extends BaseController
      */
     public function actionIndex()
     {
-        return $this->render('index');
+        $catalog = (new \Mitisk\Yii2Admin\core\components\GlobalSearch())->find('', []);
+        return $this->render('index', [
+            'commands' => array_filter($catalog, static fn(array $item) => $item['kind'] === 'action'),
+        ]);
     }
 
     /**

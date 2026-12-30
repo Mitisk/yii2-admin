@@ -12,21 +12,16 @@
 use yii\helpers\Html;
 use yii\helpers\Url;
 ?>
-<div class="tf-section">
-    <div class="wg-box">
-
-        <div class="flex items-center justify-between mb-20">
-            <h5 class="activity-title">
-                <i class="icon-activity"></i> Активность
-            </h5>
-            <a class="tf-button style-1"
-               href="<?= Url::to(['log/index']) ?>">
-                <i class="icon-list me-1"></i> Все записи
+<section class="db-activity wg-box db-panel">
+        <div class="db-box-head">
+            <h2><i class="icon-activity" aria-hidden="true"></i>Активность</h2>
+            <a class="db-all" href="<?= Url::to(['/admin/log/index']) ?>">
+                Весь журнал <i class="icon-arrow-right" aria-hidden="true"></i>
             </a>
         </div>
 
         <?php /* ── Счётчики ── */ ?>
-        <div class="stat-cards">
+        <div class="db-counts">
             <?php
             $cards = [
                 [
@@ -51,21 +46,17 @@ use yii\helpers\Url;
                 ],
             ];
             foreach ($cards as $c) : ?>
-                <div class="stat-card <?= $c['class'] ?>">
-                    <div class="stat-card__value">
+                <div class="db-count <?= $c['class'] ?>">
+                    <i class="<?= $c['icon'] ?>" aria-hidden="true"></i>
+                    <strong>
                         <?= $c['value'] ?>
-                    </div>
-                    <div class="stat-card__label">
-                        <i class="<?= $c['icon'] ?>"></i>
-                        <?= $c['label'] ?>
-                    </div>
+                    </strong>
+                    <span><?= $c['label'] ?></span>
                 </div>
             <?php endforeach; ?>
         </div>
 
         <?php /* ── Лента ── */ ?>
-        <div class="divider mb-14"></div>
-        <div class="feed-heading">Последние действия</div>
 
         <?php if (empty($recentActions)) : ?>
             <div class="feed-empty">
@@ -89,9 +80,12 @@ use yii\helpers\Url;
                 ?>
                 <div class="feed-item">
                     <?php if ($user) : ?>
-                        <?= Html::img($user->getAvatar(), [
-                            'class' => 'feed-avatar',
-                        ]) ?>
+                        <span class="feed-avatar db-avatar" aria-hidden="true">
+                            <?= Html::encode(mb_strtoupper(mb_substr($user->name ?: $user->username, 0, 1))) ?>
+                            <?php if ($user->image): ?>
+                                <?= Html::img($user->getAvatar(), ['alt' => '', 'loading' => 'lazy']) ?>
+                            <?php endif; ?>
+                        </span>
                     <?php else : ?>
                         <span class="feed-avatar feed-avatar--system">
                             <i class="icon-cpu"></i>
@@ -104,7 +98,7 @@ use yii\helpers\Url;
                             <?= Html::encode($log->getActionLabel()) ?>
                         </span>
                         <?php if ($modelUrl) : ?>
-                            <a href="<?= $modelUrl ?>"
+                            <a href="<?= Html::encode($modelUrl) ?>"
                                class="feed-model"
                                title="<?= $modelLabel ?>">
                                 <?= $modelLabel ?>
@@ -122,5 +116,4 @@ use yii\helpers\Url;
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>
-    </div>
-</div>
+</section>

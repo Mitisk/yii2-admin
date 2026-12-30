@@ -22,63 +22,36 @@ use yii\base\Widget;
  */
 final class IndexCenterComponentWidget extends Widget
 {
-    /**
-     * {@inheritdoc}
-     */
+    /** Одни и те же ограничения для выбора раздела и показа закреплённого списка. */
+    public static function resolve(?AdminModelRecord $component): ?AdminModelWrapper
+    {
+        if (!$component || !$component->view || !$component->alias || !$component->model_class) {
+            return null;
+        }
+        try {
+            if (!is_subclass_of($component->model_class, \yii\db\ActiveRecord::class)) return null;
+            $wrapper = new AdminModelWrapper(\Yii::createObject($component->model_class), $component);
+            return $wrapper->canList() ? $wrapper : null;
+        } catch (\Throwable $e) {
+            \Yii::warning(['component' => $component->id, 'error' => $e::class], __METHOD__);
+            return null;
+        }
+    }
+
     public function run()
     {
-        // По умолчанию — пустой HTML и отсутствующая модель-обертка.
-        $componentHtml = '';
-        $adminModelWrapper = null;
-
-        // Ищем пользовательский компонент по текущему пользователю.
-        /** @var AdminWidgetComponent|null $userComponent */
         $userComponent = AdminWidgetComponent::findOne(['user_id' => \Yii::$app->user->id]);
-
-        if ($userComponent === null) {
-            // Нет привязанного компонента — рендерим пустой блок.
+        $adminModelWrapper = $userComponent ? self::resolve(AdminModelRecord::findOne([
+            'alias' => $userComponent->component_alias,
+        ])) : null;
+        if (!$adminModelWrapper) {
             return $this->render('index/center-component', [
-                'userComponent' => $componentHtml,
-                'userComponentModel' => $adminModelWrapper,
+                'userComponent' => '',
+                'userComponentModel' => null,
             ]);
         }
 
-        // Находим запись AdminModel по alias из компонента.
-        /** @var AdminModelRecord|null $adminModelRecord */
-        $adminModelRecord = AdminModelRecord::find()
-            ->where(['alias' => $userComponent->component_alias])
-            ->one();
-
-        if ($adminModelRecord === null) {
-            // Некорректный alias или запись отсутствует.
-            return $this->render('index/center-component', [
-                'userComponent' => $componentHtml,
-                'userComponentModel' => $adminModelWrapper,
-            ]);
-        }
-
-        // Проверяем наличие класса модели в конфигурации.
-        $modelClass = $adminModelRecord->model_class;
-        if (empty($modelClass)) {
-            // Для компонента не указан модельный класс — нечего выводить.
-            return $this->render('index/center-component', [
-                'userComponent' => $componentHtml,
-                'userComponentModel' => $adminModelWrapper,
-            ]);
-        }
-
-        // Создаем экземпляр реальной модели через DI-контейнер и оборачиваем.
-        $realModel = \Yii::createObject(['class' => $modelClass]);
-        $adminModelWrapper = new AdminModelWrapper($realModel);
-
-        // Проверяем право на просмотр списка.
-        if (!$adminModelWrapper->canList()) {
-            return $this->render('index/center-component', [
-                'userComponent' => $componentHtml,
-                'userComponentModel' => $adminModelWrapper,
-            ]);
-        }
-
+        $realModel = $adminModelWrapper->getModel();
         $formName = $realModel->formName();
         $preset = (int)$userComponent->getAttribute('preset_id');
         $views = new ListViews($adminModelWrapper);
@@ -89,8 +62,11 @@ final class IndexCenterComponentWidget extends Widget
         $filters = $formName === '' ? $params : ($params[$formName] ?? []);
         $dataProvider = $adminModelWrapper->search($filters['search'] ?? null, $realModel);
         $dataProvider->getSort()->params = $params;
+        // Виджет также рендерится ответом ajax-widget/save-component.
+        $dataProvider->getSort()->route = 'admin/default/index';
         // Параметр pageSize задает количество элементов на страницу; по умолчанию 20.
         if (isset($dataProvider->pagination)) {
+            $dataProvider->pagination->route = 'admin/default/index';
             $dataProvider->pagination->pageSize = 5;
             $dataProvider->pagination->pageSizeLimit = [5, 5];
         }
@@ -101,7 +77,11 @@ final class IndexCenterComponentWidget extends Widget
         $componentHtml = GridView::widget([
             'dataProvider' => $dataProvider,
             'filterModel' => $adminModelWrapper->getModel(),
-            'columns' => ListColumns::apply($views->columns, $views->layout),
+            // Массовые действия и выбор строк доступны только в полном списке.
+            'columns' => array_values(array_filter(
+                ListColumns::apply($views->columns, $views->layout),
+                static fn($column) => ($column['class'] ?? null) !== \yii\grid\CheckboxColumn::class
+            )),
         ]);
 
         // Возвращаем итоговый рендер секции.

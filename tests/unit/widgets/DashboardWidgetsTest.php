@@ -6,6 +6,8 @@ namespace Mitisk\Yii2Admin\tests\unit\widgets;
 
 use Mitisk\Yii2Admin\models\AdminUser;
 use Mitisk\Yii2Admin\models\AdminWidget;
+use Mitisk\Yii2Admin\models\AdminWidgetComponent;
+use Mitisk\Yii2Admin\tests\_app\models\Note;
 use Mitisk\Yii2Admin\tests\_app\widgets\NotesStatWidget;
 use Mitisk\Yii2Admin\tests\TestCase;
 use Mitisk\Yii2Admin\widgets\IndexUserWidget;
@@ -15,6 +17,62 @@ use Mitisk\Yii2Admin\widgets\IndexUserWidget;
  */
 final class DashboardWidgetsTest extends TestCase
 {
+    public function testHomeKeepsCustomWidgetsAndOffersOnlyAllowedCommands(): void
+    {
+        $this->registerNoteComponent();
+        $this->loginAs(self::ADMIN_ID);
+        $this->add(NotesStatWidget::class);
+        $page = $this->runAction('admin/default/index');
+        self::assertStringContainsString('data-name="NotesStatWidget"', $page);
+        self::assertStringContainsString('id="db-create"', $page);
+        self::assertStringContainsString('id="text-meta"', $page);
+        self::assertSame(1, substr_count($page, 'dashboard-add-top-widget-section'));
+
+        $this->loginAs($this->createUser('db-reader', ['accessAdmin', Note::class . '\view'])->id);
+        $page = $this->runAction('admin/default/index');
+        self::assertStringNotContainsString('id="db-create"', $page);
+        self::assertStringNotContainsString('data-name="NotesStatWidget"', $page);
+        self::assertStringNotContainsString('class="db-activity', $page);
+        self::assertStringContainsString('test-notes', $this->runAction('admin/ajax-widget/component-popup'));
+    }
+
+    public function testChangingPinnedListPreservesPreferencesOnReselectAndRejectsInvalidChoice(): void
+    {
+        $this->registerNoteComponent();
+        $this->loginAs(self::ADMIN_ID);
+        for ($i = 0; $i < 6; $i++) {
+            $this->createNote(['title' => 'Запись ' . $i]);
+        }
+        $route = 'admin/ajax-widget/save-component';
+        $result = $this->runAction($route, [], ['alias' => 'test-notes']);
+        self::assertTrue($result['success']);
+        self::assertStringContainsString('dashboard-component-pjax', $result['html']);
+        self::assertStringContainsString('page=2', $result['html']);
+        self::assertStringNotContainsString('ajax-widget/save-component', $result['html']);
+        $widget = AdminWidgetComponent::findOne(['user_id' => self::ADMIN_ID]);
+        $widget->updateAttributes(['preset_id' => 28]);
+        self::assertTrue($this->runAction($route, [], ['alias' => 'test-notes'])['success']);
+        self::assertFalse($this->runAction($route, [], ['alias' => 'missing'])['success']);
+        self::assertTrue($widget->refresh());
+        self::assertSame(28, (int)$widget->preset_id);
+
+        $this->loginAs($this->createUser('no-list', ['accessAdmin'])->id);
+        self::assertStringNotContainsString('test-notes', $this->runAction('admin/ajax-widget/component-popup'));
+        self::assertFalse($this->runAction($route, [], ['alias' => 'test-notes'])['success']);
+    }
+
+    public function testOrderOfCustomAndStandardWidgetsSurvivesReload(): void
+    {
+        $this->loginAs(self::ADMIN_ID);
+        self::assertTrue($this->add(NotesStatWidget::class)['success']);
+        foreach ([['NotesStatWidget', 'IndexUserWidget'], ['IndexUserWidget', 'NotesStatWidget']] as $order) {
+            $result = $this->runAction('admin/ajax-widget/update-order', [], ['aliases' => json_encode($order)]);
+            self::assertTrue($result['success']);
+            $page = $this->runAction('admin/default/index');
+            self::assertMatchesRegularExpression('/data-name="' . $order[0] . '".*data-name="' . $order[1] . '"/s', $page);
+        }
+    }
+
     public function testClassThatIsNotAWidgetIsNeverInstantiated(): void
     {
         $this->loginAs(self::ADMIN_ID);
